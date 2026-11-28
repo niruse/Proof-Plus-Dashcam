@@ -39,6 +39,7 @@ from .const import (
     CONF_ALBUM_LIMIT,
     CONF_ACCESS_TOKEN,
     CONF_CODE,
+    CONF_DEBUG_LOGS,
     CONF_ENABLE_LIVE,
     CONF_ENABLE_MEDIA_BROWSER,
     CONF_ENABLE_SNAPSHOT,
@@ -479,6 +480,10 @@ class ProofOptionsFlow(OptionsFlow):
                     ): vol.All(
                         vol.Coerce(int), vol.Range(min=1, max=MAX_ALBUM_LIMIT)
                     ),
+                    vol.Required(
+                        CONF_DEBUG_LOGS,
+                        default=options.get(CONF_DEBUG_LOGS, False),
+                    ): bool,
                 }
             ),
         )

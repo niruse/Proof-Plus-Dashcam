@@ -65,7 +65,8 @@
           "selfcheck_interval": "Run self-check every (hours, 0 = only when asked)",
           "event_images": "Recent event snapshots to show as a grid",
           "snapshot_interval": "Snapshot auto-refresh (minutes)",
-          "message_images": "Alert photos to keep"
+          "message_images": "Alert photos to keep",
+          "debug_logs": "Debug logs"
         },
         "data_description": {
           "enable_snapshot": "Adds an image entity showing the most recent impact snapshot. Downloaded only when viewed.",
@@ -77,7 +78,8 @@
           "selfcheck_interval": "Checks the SIM, signal, server connection, ignition and GPS from what the dashcam last reported. Costs nothing — it uses data already polled.",
           "event_images": "Creates that many image entities holding the newest event snapshots, newest first, so a dashboard can show them as small pictures you tap for the full picture and its details. 0 turns them off.",
           "snapshot_interval": "How often the camera snapshots refresh while the auto-refresh switch is on. Each refresh wakes the dashcam and uses its mobile data.",
-          "message_images": "Some alerts (anti-theft, vibration, collision) leave a photo from each camera. This is how many of those photos to keep as entities. 0 turns them off."
+          "message_images": "Some alerts (anti-theft, vibration, collision) leave a photo from each camera. This is how many of those photos to keep as entities. 0 turns them off.",
+          "debug_logs": "For troubleshooting. Writes every step of a live connection, and why one failed, to the Home Assistant log, and keeps the newest 500 lines in the diagnostics download (the integration's menu > Download diagnostics). Takes effect at once and stays on after a restart. Logins and tokens are left out. Turn it off when you are done."
         }
       },
       "rtsp": {

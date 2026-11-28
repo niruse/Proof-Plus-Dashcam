@@ -20,6 +20,8 @@ CONF_SELFCHECK_INTERVAL = "selfcheck_interval"
 CONF_EVENT_IMAGES = "event_images"
 CONF_SNAPSHOT_INTERVAL = "snapshot_interval"
 CONF_MESSAGE_IMAGES = "message_images"
+# Log at debug level, and keep the newest lines for the diagnostics download.
+CONF_DEBUG_LOGS = "debug_logs"
 
 DEFAULT_SCAN_INTERVAL = 30  # seconds; the device itself reports every ~30s
 MIN_SCAN_INTERVAL = 10
@@ -131,4 +133,4 @@ DEFAULT_RTSP_DRIVING = True
 DEFAULT_RTSP_DRIVING_GRACE = 2
 
 # Options that are applied on the fly rather than by reloading the entry.
-RUNTIME_OPTIONS = {CONF_RTSP_MODE}
+RUNTIME_OPTIONS = {CONF_RTSP_MODE, CONF_DEBUG_LOGS}

@@ -29,6 +29,7 @@ from homeassistant.util import dt as dt_util
 
 from .api import ProofApiClient, ProofAuthError, ProofConnectionError
 from .const import (
+    CONF_DEBUG_LOGS,
     CONF_ENABLE_LIVE,
     CONF_ENABLE_SNAPSHOT,
     CONF_ACCESS_TOKEN,
@@ -50,6 +51,7 @@ from .coordinator import (
     async_clear_login_notice,
     async_notify_login_needed,
 )
+from .debug import apply as apply_debug_logs
 from .deps import async_ensure_aiortc
 from .messages import EVENT_MESSAGE, ProofMessageListener
 from .rtsp import ProofRtsp
@@ -157,6 +159,8 @@ def _async_register_services(hass: HomeAssistant) -> None:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Proof Plus from a config entry."""
+    # First, so a setup that fails is logged in full too.
+    apply_debug_logs(entry.entry_id, bool(entry.options.get(CONF_DEBUG_LOGS)))
     # Live video needs aiortc, which Home Assistant cannot install itself.
     if error := await async_ensure_aiortc(hass):
         raise ConfigEntryNotReady(f"aiortc could not be installed: {error}")
@@ -313,8 +317,10 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> Non
     if not changed:
         return
     if changed <= RUNTIME_OPTIONS:
-        # The RTSP mode switches on the fly; reloading would drop the NVR.
+        # The RTSP mode and the debug logs switch on the fly; reloading would
+        # drop the NVR.
         coordinator.options_snapshot = dict(entry.options)
+        apply_debug_logs(entry.entry_id, bool(entry.options.get(CONF_DEBUG_LOGS)))
         if coordinator.rtsp is not None:
             await coordinator.rtsp.async_set_mode(
                 entry.options.get(CONF_RTSP_MODE, DEFAULT_RTSP_MODE)
@@ -332,6 +338,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     unload_ok = await hass.config_entries.async_unload_platforms(entry, platforms)
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
+        # A reload switches it back on in async_setup_entry.
+        apply_debug_logs(entry.entry_id, False)
         if coordinator is not None and coordinator.rtsp is not None:
             await coordinator.rtsp.async_shutdown()
         if not hass.data[DOMAIN]:

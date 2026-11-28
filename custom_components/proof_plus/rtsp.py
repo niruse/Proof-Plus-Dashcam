@@ -391,8 +391,13 @@ class ProofRtspFeed:
 
         def back_off() -> None:
             nonlocal retry_at, failures
-            retry_at = loop.time() + RETRY_BACKOFF[min(failures, len(RETRY_BACKOFF) - 1)]
+            delay = RETRY_BACKOFF[min(failures, len(RETRY_BACKOFF) - 1)]
+            retry_at = loop.time() + delay
             failures += 1
+            _LOGGER.debug(
+                "RTSP %s %s: %s failure(s) in a row, next attempt in %s s",
+                device_id, self._name, failures, delay,
+            )
 
         async def to_standby() -> None:
             """Back to the standby picture, starting on its keyframe."""
@@ -439,6 +444,11 @@ class ProofRtspFeed:
                 now = loop.time()
                 if (kick := self._rtsp.kicked_at(device_id)) != last_kick:
                     # The dashcam is back after a drop: reconnect now.
+                    if failures or retry_at > now:
+                        _LOGGER.debug(
+                            "RTSP %s %s: a new drive, or the dashcam is back after a drop; "
+                            "trying again now", device_id, self._name,
+                        )
                     last_kick = kick
                     retry_at, failures = 0.0, 0
                 want = self._rtsp.want_live(device_id)
@@ -475,18 +485,38 @@ class ProofRtspFeed:
                     # Open it on our camera, unless somebody is watching the
                     # other one: then take it as it is and wait.
                     target = None if session.watching_camera(other, self._key) else camera
+                    _LOGGER.debug(
+                        "RTSP %s %s: opening the dashcam session (%s)", device_id, self._name,
+                        "as it is: the other camera is being watched" if target is None
+                        else "this camera",
+                    )
                     acquiring = asyncio.ensure_future(session.async_acquire(target))
                 if acquiring is not None and acquiring.done():
-                    result = None
-                    if not acquiring.cancelled() and acquiring.exception() is None:
-                        result = acquiring.result()
+                    result, failure = None, None
+                    if not acquiring.cancelled():
+                        # An error raised while opening the session used to be
+                        # dropped here, leaving "Could not reach the dashcam"
+                        # with nothing to say why.
+                        failure = acquiring.exception()
+                        if failure is None:
+                            result = acquiring.result()
+                        else:
+                            _LOGGER.debug(
+                                "RTSP %s %s: opening the session raised %s",
+                                device_id, self._name, type(failure).__name__,
+                                exc_info=failure,
+                            )
                     acquiring = None
                     _LOGGER.debug(
                         "RTSP %s %s: session %s", device_id, self._name,
                         "up" if result else "failed",
                     )
                     if result is None:
-                        self.last_error = "Could not reach the dashcam"
+                        why = (
+                            f"{type(failure).__name__}: {failure}" if failure is not None
+                            else getattr(session, "last_failure", None)
+                        )
+                        self.last_error = "Could not reach the dashcam" + (f" ({why})" if why else "")
                         back_off()
                     elif result.encoded_tap is False:
                         self.last_error = (
