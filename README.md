@@ -145,6 +145,12 @@ page and in the `url` / `rear_url` attributes of `binary_sensor.<device>_rtsp_li
 Add a user name and password under the same page if the NVR should log in. Video only, H.264,
 960×540 at about 20 fps — passed through exactly as the dashcam encodes it, nothing is re-encoded.
 
+> **Set a user name and password.** The RTSP server listens on your whole network, because an
+> NVR is another machine. Without a login, any device on the network can watch the cameras
+> while they are live. Set both under **Configure → RTSP / NVR** and give the NVR the same
+> ones. While RTSP is on without them, Home Assistant shows a notice under
+> **Settings → System → Repairs** and the log has a warning.
+
 **Triggers** (only in *only when triggered*):
 
 - **Alerts** — the alert types you pick (vibration/anti-theft, collision and SOS by default) start

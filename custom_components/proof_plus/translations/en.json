@@ -104,7 +104,7 @@
           "rtsp_alert_minutes": "Another alert in that time extends it.",
           "rtsp_driving": "From ignition on until it goes off, plus the time below.",
           "rtsp_port": "The NVR connects to this port on Home Assistant. Changing it restarts the stream.",
-          "rtsp_username": "Leave both empty for no login. If set, the NVR needs them too.",
+          "rtsp_username": "Leave both empty for no login — then any device on your network can watch the stream. If set, the NVR needs them too.",
           "rtsp_alternate_seconds": "How long each camera stays live before the other takes over. Each switch costs about a second without video."
         }
       }
@@ -388,6 +388,10 @@
     "gps_no_fix": {
       "title": "{name}: GPS not working",
       "description": "The dashcam is online with the ignition on, but its GPS has had no fix since {since} ({satellites} satellites in view). Location, speed, heading and the overspeed alert depend on it.\n\nTry unplugging the dashcam for 30 seconds and driving under open sky for a few minutes. If that does not help, check the GPS module or antenna and its mount, and anything new on the windscreen near it (metallic tint, toll tag). This notice clears by itself when the GPS has a fix again."
+    },
+    "rtsp_no_login": {
+      "title": "RTSP is on without a login",
+      "description": "The Proof RTSP stream is on (port {port}) with no user name and password, so any device on your network can watch the cameras while they are live.\n\nSet a user name and password under **Configure → RTSP / NVR** and give the same ones to your NVR, or switch RTSP off. This notice goes away once you do."
     }
   }
 }
