@@ -150,6 +150,12 @@ Add a user name and password under the same page if the NVR should log in. Video
 > while they are live. Set both under **Configure → RTSP / NVR** and give the NVR the same
 > ones. While RTSP is on without them, Home Assistant shows a notice under
 > **Settings → System → Repairs** and the log has a warning.
+>
+> The login works with recorders that only answer a Digest challenge (Hikvision, HiLook) as
+> well as with Basic ones (Frigate, ffmpeg, VLC): the integration asks for it itself, in
+> front of its RTSP server. On a Hikvision / HiLook recorder add the camera with the
+> *Custom* protocol, type the same user name and password, and choose TCP as the transfer
+> protocol.
 
 **Triggers** (only in *only when triggered*):
 

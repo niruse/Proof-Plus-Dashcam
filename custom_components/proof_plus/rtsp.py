@@ -88,6 +88,8 @@ from .standby import (
 if TYPE_CHECKING:
     from .coordinator import ProofCoordinator
 
+from .rtsp_gate import RtspGate
+
 _LOGGER = logging.getLogger(__name__)
 
 
@@ -130,6 +132,8 @@ SESSION_KEY = "rtsp"
 GO2RTC_BINARY = "/bin/go2rtc"
 GO2RTC_RESTART_SECONDS = 10
 GO2RTC_API_OFFSET = 10000
+# With a login set, go2rtc's RTSP listens here, on this machine only, behind the gate.
+GO2RTC_RTSP_OFFSET = 10001
 
 
 class RtspError(Exception):
@@ -808,6 +812,7 @@ class ProofRtsp:
         self._reports: dict[str, float] = {}
         self._feeds: dict[tuple[str, int], ProofRtspFeed] = {}
         self._server: asyncio.Server | None = None
+        self._gate: RtspGate | None = None
         self._go2rtc = ProofGo2rtc(hass, entry.entry_id)
         # go2rtc proves itself to the feed with this; the feed only listens on
         # localhost, but other add-ons share that.
@@ -902,7 +907,16 @@ class ProofRtsp:
             feed_port = self._server.sockets[0].getsockname()[1]
             rtsp: dict[str, Any] = {"listen": f":{self.port}", "default_query": "video"}
             if self._username:
-                rtsp.update(username=self._username, password=self._password)
+                # go2rtc can only ask for a login with Basic authentication, which
+                # Hikvision / HiLook recorders do not answer. So the login is asked
+                # by our own gate on the RTSP port (Digest and Basic), and go2rtc
+                # listens behind it, on this machine only.
+                inner = self.port + GO2RTC_RTSP_OFFSET
+                if not await self.hass.async_add_executor_job(_port_free, inner):
+                    raise RtspError(f"Port {inner} is already in use")
+                rtsp["listen"] = f"127.0.0.1:{inner}"
+                self._gate = RtspGate(self._username, self._password, inner)
+                await self._gate.async_start(self.port)
             config = {
                 "api": {"listen": f"127.0.0.1:{api_port}"},
                 "rtsp": rtsp,
@@ -923,6 +937,9 @@ class ProofRtsp:
         except (RtspError, OSError) as err:
             self.error = str(err)
             _LOGGER.error("RTSP output not started: %s", err)
+            if self._gate is not None:
+                await self._gate.async_stop()
+                self._gate = None
             if self._server is not None:
                 self._server.close()
                 self._server = None
@@ -937,6 +954,9 @@ class ProofRtsp:
             await feed.async_stop()
         self._feeds.clear()
         await self._go2rtc.async_stop()
+        if self._gate is not None:
+            await self._gate.async_stop()
+            self._gate = None
         if self._server is not None:
             self._server.close()
             try:
