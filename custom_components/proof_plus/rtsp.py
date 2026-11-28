@@ -45,6 +45,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_call_later
 from homeassistant.util import dt as dt_util
 
@@ -88,6 +89,15 @@ if TYPE_CHECKING:
     from .coordinator import ProofCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def rtsp_without_login(mode: str, username: str | None) -> bool:
+    """True when the RTSP server is on and asks for no user name and password.
+
+    go2rtc listens on every interface (an NVR is another machine), so without a
+    login any device on the network can open the cameras' video.
+    """
+    return mode != "off" and not (username or "").strip()
 
 # No live frame for this long while live means the session has stalled.
 STALL_SECONDS = 8
@@ -823,9 +833,37 @@ class ProofRtsp:
             self.host = None
         if self.mode != RTSP_MODE_OFF:
             await self._async_start_server()
+        self._check_login()
+
+    def _check_login(self) -> None:
+        """Say so, in Repairs and once in the log, while RTSP runs without a login."""
+        issue_id = f"rtsp_no_login_{self.entry.entry_id}"
+        if not rtsp_without_login(self.mode, self._username):
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            self._login_warned = False
+            return
+        if not getattr(self, "_login_warned", False):
+            self._login_warned = True
+            _LOGGER.warning(
+                "RTSP is on without a user name and password: any device on your network can "
+                "watch the cameras on port %s. Set them under Configure -> RTSP / NVR, "
+                "or switch RTSP off",
+                self.port,
+            )
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="rtsp_no_login",
+            translation_placeholders={"port": str(self.port)},
+        )
 
     async def async_shutdown(self) -> None:
         """Stop everything."""
+        ir.async_delete_issue(self.hass, DOMAIN, f"rtsp_no_login_{self.entry.entry_id}")
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -849,6 +887,7 @@ class ProofRtsp:
             await self._async_stop_server()
         else:
             await self._async_start_server()
+        self._check_login()
         self.async_notify()
 
     async def _async_start_server(self) -> None:
