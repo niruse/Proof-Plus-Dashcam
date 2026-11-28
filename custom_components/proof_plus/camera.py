@@ -96,6 +96,9 @@ class DeviceLiveSession:
         # be torn down once the last of them has stopped.
         self._watchers: set[str] = set()
         self._close_handle: Any = None
+        # Why the last attempt to open the session failed, for the RTSP
+        # status and the log; None after a success.
+        self.last_failure: str | None = None
 
     @property
     def client(self) -> ProofWebRTCClient | None:
@@ -178,10 +181,15 @@ class DeviceLiveSession:
                         self._device_id,
                         camera_index=cam_index,
                     )
+                    _LOGGER.debug(
+                        "Live view for %s: opening the session on camera %s, attempt %s of 2",
+                        self._device_id, cam_index, attempt + 1,
+                    )
                     try:
                         await candidate.async_start()
                     except Exception as err:  # noqa: BLE001
                         await candidate.async_stop()
+                        self.last_failure = f"{type(err).__name__}: {err}"
                         if attempt == 0:
                             _LOGGER.debug(
                                 "Live view for %s refused (%s); retrying",
@@ -195,6 +203,8 @@ class DeviceLiveSession:
                         )
                         return None
                     client = candidate
+                    self.last_failure = None
+                    _LOGGER.debug("Live view for %s: session open", self._device_id)
                     break
                 if client is None:
                     return None

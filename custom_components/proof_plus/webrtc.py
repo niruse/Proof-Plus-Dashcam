@@ -238,9 +238,21 @@ class ProofWebRTCClient:
 
     async def async_start(self) -> None:
         """Open the session and block until the first frame arrives (or fail)."""
+        started = time.monotonic()
+        self._answered = False
+        self._remote_candidates = 0
+
+        def stage(text: str, *args: Any) -> None:
+            """One debug line per step, with the time since the start."""
+            if _LOGGER.isEnabledFor(logging.DEBUG):
+                _LOGGER.debug(
+                    "Live %s +%.1fs: " + text, self._device_id, time.monotonic() - started, *args
+                )
+
         token = await self._client.async_get_access_token()
         ice = await self._client.async_get_ice_servers()
         im_ip, ws_port = await self._client.async_get_im_endpoint()
+        stage("the cloud answered: %s ICE server(s), signalling at %s:%s", len(ice), im_ip, ws_port)
 
         self._pc = RTCPeerConnection(
             RTCConfiguration(
@@ -251,8 +263,19 @@ class ProofWebRTCClient:
             )
         )
 
+        @self._pc.on("iceconnectionstatechange")
+        def _on_ice_state() -> None:
+            if self._pc is not None:
+                stage("ICE is %s", self._pc.iceConnectionState)
+
+        @self._pc.on("connectionstatechange")
+        def _on_connection_state() -> None:
+            if self._pc is not None:
+                stage("connection is %s", self._pc.connectionState)
+
         @self._pc.on("track")
         def _on_track(track: Any) -> None:
+            stage("the dashcam sent its %s track", track.kind)
             if track.kind == "video":
                 self._video_track = track
                 self._tap_encoded(track)
@@ -313,9 +336,19 @@ class ProofWebRTCClient:
             RTCSessionDescription(sdp=_to_legacy_sctp(offer.sdp), type=offer.type)
         )
         await self._await_ice_gathering()
+        kinds = [
+            line.rsplit(" typ ", 1)[1].split()[0]
+            for line in self._pc.localDescription.sdp.splitlines()
+            if line.startswith("a=candidate:") and " typ " in line
+        ]
+        stage(
+            "own addresses gathered: %s",
+            ", ".join(f"{kinds.count(kind)} {kind}" for kind in sorted(set(kinds))) or "none",
+        )
 
         ws_url = f"ws://{im_ip}:{ws_port}/imclient?access_token={token}"
         self._ws = await self._session.ws_connect(ws_url, timeout=20)
+        stage("signalling connected")
         await self._send([CMD_LOGIN, 0, {
             "token": token,
             "info": {"ver": "3.1.37", "model": "homeassistant", "sysver": "12",
@@ -328,8 +361,18 @@ class ProofWebRTCClient:
         try:
             await asyncio.wait_for(self._connected.wait(), timeout=CONNECT_TIMEOUT)
         except asyncio.TimeoutError as err:
+            # Where it stopped says what failed: no answer means the dashcam
+            # never took the call (asleep, or out of coverage); an answer with
+            # ICE not connected means the two ends found no path to each other.
+            where = (
+                f"the dashcam {'answered the call' if self._answered else 'did not answer the call'}, "
+                f"sent {self._remote_candidates} address(es), "
+                f"ICE {self._pc.iceConnectionState}, connection {self._pc.connectionState}"
+            )
+            stage("no video after %s s: %s", CONNECT_TIMEOUT, where)
             await self.async_stop()
-            raise TimeoutError("Timed out establishing the live video stream") from err
+            raise TimeoutError(f"No video within {CONNECT_TIMEOUT} s ({where})") from err
+        stage("first video frame")
 
         if self._camera_index:
             await self.async_select_camera(self._camera_index)
@@ -513,6 +556,9 @@ class ProofWebRTCClient:
                     continue
                 if arr[0] == CMD_ACK and not authed:
                     authed = True
+                    _LOGGER.debug(
+                        "Live %s: signalling login accepted; calling the dashcam", self._device_id
+                    )
                     await self._start_call()
                 elif arr[0] == CMD_MSG and len(arr) >= 3 and isinstance(arr[2], list):
                     await self._handle_signal(arr[2])
@@ -546,10 +592,13 @@ class ProofWebRTCClient:
         payload = inner[4]
         ptype = payload.get("type")
         if ptype == "answer":
+            self._answered = True
+            _LOGGER.debug("Live %s: the dashcam answered the call", self._device_id)
             await self._pc.setRemoteDescription(
                 RTCSessionDescription(sdp=payload["sdp"], type="answer")
             )
         elif ptype == "candidate":
+            self._remote_candidates = getattr(self, "_remote_candidates", 0) + 1
             await self._add_remote_candidate(payload)
 
     async def _add_remote_candidate(self, payload: dict[str, Any]) -> None:
@@ -565,6 +614,11 @@ class ProofWebRTCClient:
             mline = payload.get("sdpMLineIndex")
         if not cand_str:
             return
+        if " typ " in cand_str:
+            _LOGGER.debug(
+                "Live %s: the dashcam offers a %s address",
+                self._device_id, cand_str.rsplit(" typ ", 1)[1].split()[0],
+            )
         candidate = candidate_from_sdp(cand_str.split(":", 1)[1])
         candidate.sdpMid = mid
         candidate.sdpMLineIndex = mline
