@@ -9,6 +9,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import HomeAssistant
 
+from . import debug
 from .const import (
     CONF_ACCESS_TOKEN,
     CONF_REFRESH_TOKEN,
@@ -61,4 +62,8 @@ async def async_get_config_entry_diagnostics(
         }
         if rtsp is not None
         else None,
+        # The "Debug logs" option: on or off, and the newest lines (already
+        # redacted when they were kept).
+        "debug_logs": debug.enabled(),
+        "debug_log": debug.lines(),
     }

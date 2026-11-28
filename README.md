@@ -38,7 +38,9 @@ Per dashcam on your account:
 | `image` Front/Rear snapshot | A still from each camera, taken on demand (with live view enabled) |
 | `image` Alert photo 1…N | The pictures the dashcam saved for recent alerts |
 
-Redacted diagnostics are available from the integration page for troubleshooting.
+Redacted diagnostics are available from the integration page for troubleshooting. With **Debug
+logs** on (see [Troubleshooting](#troubleshooting)) they also carry the integration's newest log
+lines.
 
 ### Optional video features (off by default)
 
@@ -294,6 +296,27 @@ It reads only values that are polled anyway, so it costs nothing extra and does 
 The SD-card and internal storage figures do need a live session, so they are read by **Refresh
 settings** rather than on the timer — that is why the app's own self-check takes a while. Once read,
 the values are remembered and the self-check reports the card too.
+
+## Troubleshooting
+
+**Live video does not come up** (the camera card stays on its still, or the NVR keeps showing the
+standby picture while you drive):
+
+1. **Configure → General → Debug logs** → on. It takes effect at once, without reloading the
+   integration, and stays on after a restart.
+2. Wait for the next failure, or cause one: open the camera, or turn on the **RTSP live** switch.
+3. Open the integration's menu → **Download diagnostics**. `debug_log` holds the newest 500 lines;
+   the same lines are in the Home Assistant log.
+
+Every attempt writes its steps with the time each one took: the cloud's answer, the addresses
+gathered, the signalling login, the call to the dashcam, its answer, the state of the connection
+and the first video frame. An attempt that fails ends with where it stopped, for example
+`No video within 30 s (the dashcam did not answer the call, sent 0 address(es), ICE new, connection
+new)`: the dashcam never took the call, which is what an out-of-coverage or sleeping dashcam looks
+like. The same text is shown in the `error` attribute of the **RTSP live video** sensor.
+
+Logins, session tokens and the feed key are removed from the lines that are kept. Turn the option
+off when you are done.
 
 ## Notes
 

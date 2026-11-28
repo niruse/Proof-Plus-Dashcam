@@ -96,6 +96,9 @@ class DeviceLiveSession:
         # be torn down once the last of them has stopped.
         self._watchers: set[str] = set()
         self._close_handle: Any = None
+        # Why the last attempt to open the session failed, for the RTSP
+        # status and the log; None after a success.
+        self.last_failure: str | None = None
 
     @property
     def client(self) -> ProofWebRTCClient | None:
@@ -106,6 +109,11 @@ class DeviceLiveSession:
     def current_camera(self) -> int:
         """Which camera the dashcam is streaming right now."""
         return self._current_camera
+
+    @property
+    def busy(self) -> bool:
+        """Whether the session is being started, switched or closed right now."""
+        return self._lock.locked()
 
     def add_watcher(self, key: str) -> None:
         """Note that an entity is watching."""
@@ -173,10 +181,15 @@ class DeviceLiveSession:
                         self._device_id,
                         camera_index=cam_index,
                     )
+                    _LOGGER.debug(
+                        "Live view for %s: opening the session on camera %s, attempt %s of 2",
+                        self._device_id, cam_index, attempt + 1,
+                    )
                     try:
                         await candidate.async_start()
                     except Exception as err:  # noqa: BLE001
                         await candidate.async_stop()
+                        self.last_failure = f"{type(err).__name__}: {err}"
                         if attempt == 0:
                             _LOGGER.debug(
                                 "Live view for %s refused (%s); retrying",
@@ -190,15 +203,42 @@ class DeviceLiveSession:
                         )
                         return None
                     client = candidate
+                    self.last_failure = None
+                    _LOGGER.debug("Live view for %s: session open", self._device_id)
                     break
                 if client is None:
                     return None
                 self._client = client
                 self._current_camera = cam_index
             elif cam_index != self._current_camera:
+                await self._async_keep_still()
                 await self._client.async_select_camera(cam_index, self._current_camera)
                 self._current_camera = cam_index
             return self._client
+
+    async def _async_keep_still(self) -> None:
+        """Make the newest live frame the camera card's picture.
+
+        A card shows the still on hand (stills are never fetched from the dashcam
+        on their own: that would cost its mobile data), so without this it kept
+        showing the first picture ever taken -- a daytime frame at midnight --
+        however much live video had been watched since. Called while the client
+        is still streaming ``current_camera``: before a switch and before the
+        session closes. ``latest_frame`` is cleared on every switch, so a frame
+        here always belongs to the camera being shown.
+        """
+        client = self._client
+        frame = client.latest_frame if client is not None else None
+        if frame is None:
+            return
+        try:
+            still = await self._hass.async_add_executor_job(_frame_to_jpeg, frame)
+        except Exception as err:  # noqa: BLE001 - a bad frame must not block a switch
+            _LOGGER.debug("Could not keep a still for %s: %s", self._device_id, err)
+            return
+        self._coordinator.stills.setdefault(self._device_id, {})[
+            self._current_camera
+        ] = still
 
     async def async_release(self, key: str) -> None:
         """Stop the session SESSION_LINGER_SECONDS after the last watcher has gone.
@@ -222,6 +262,7 @@ class DeviceLiveSession:
                 return
             _LOGGER.debug("Live session for %s idle for %ss; closing",
                           self._device_id, SESSION_LINGER_SECONDS)
+            await self._async_keep_still()
             await self._client.async_stop()
             self._client = None
 
@@ -233,6 +274,7 @@ class DeviceLiveSession:
         """
         async with self._lock:
             if self._client is not None:
+                await self._async_keep_still()
                 await self._client.async_stop()
                 self._client = None
 
@@ -241,6 +283,7 @@ class DeviceLiveSession:
         self._cancel_close()
         async with self._lock:
             if self._client is not None:
+                await self._async_keep_still()
                 await self._client.async_stop()
                 self._client = None
 
@@ -341,6 +384,22 @@ class ProofCamera(ProofEntity, Camera):
         # still is always served from the picture already on hand. Freshness is
         # the user's call: the refresh button and the auto-refresh switch. Live
         # video is a separate path and is unaffected.
+        # While the dashcam is streaming this camera anyway (a viewer, the RTSP
+        # feed while driving), its newest frame is free: serve and keep that.
+        session_client = self._session.client
+        if (
+            session_client is not None
+            and session_client.alive
+            # Not mid-switch: the frame in hand could already be the other camera.
+            and not self._session.busy
+            and self._session.current_camera == self._cam_index
+            and (frame := session_client.latest_frame) is not None
+        ):
+            still = await self.hass.async_add_executor_job(_frame_to_jpeg, frame)
+            self.coordinator.stills.setdefault(self._device_id, {})[
+                self._cam_index
+            ] = still
+            return still
         if (cached := self._cached_snapshot()) is not None:
             return cached
 
