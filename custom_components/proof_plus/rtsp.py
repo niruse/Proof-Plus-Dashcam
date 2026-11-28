@@ -133,7 +133,9 @@ GO2RTC_BINARY = "/bin/go2rtc"
 GO2RTC_RESTART_SECONDS = 10
 GO2RTC_API_OFFSET = 10000
 # With a login set, go2rtc's RTSP listens here, on this machine only, behind the gate.
-GO2RTC_RTSP_OFFSET = 10001
+# Far from the API offset: two integrations on neighbouring RTSP ports (8564 and 8565)
+# would otherwise meet on one port (8564 + 10001 = 8565 + 10000).
+GO2RTC_RTSP_OFFSET = 20000
 
 
 class RtspError(Exception):
