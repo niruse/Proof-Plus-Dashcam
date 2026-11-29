@@ -55,6 +55,7 @@ async def async_get_config_entry_diagnostics(
         "devices": async_redact_data(coordinator.data, TO_REDACT),
         "rtsp": {
             "running": rtsp.running,
+            "login": rtsp.login_summary,
             "streams": {device_id: rtsp.state(device_id) for device_id in coordinator.data},
             "go2rtc_log": [
                 _FEED_KEY.sub("key=**REDACTED**", line) for line in rtsp.go2rtc_log

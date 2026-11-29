@@ -868,9 +868,50 @@ class ProofRtsp:
             translation_placeholders={"port": str(self.port)},
         )
 
+    @callback
+    def _check_refused(self, _now: Any = None) -> None:
+        """A repair while a recorder keeps being refused: its login does not match ours.
+
+        Called by the gate after every connection, and again a while after the last
+        one, so the repair goes away by itself once the refusals stop.
+        """
+        issue_id = f"rtsp_login_refused_{self.entry.entry_id}"
+        recheck = getattr(self, "_refused_recheck", None)
+        if recheck is not None:
+            recheck()
+            self._refused_recheck = None
+        peers = self._gate.refused_peers() if self._gate is not None else []
+        if not peers:
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            return
+        self._refused_recheck = async_call_later(self.hass, 15 * 60, self._check_refused)
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            issue_id,
+            is_fixable=False,
+            is_persistent=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key="rtsp_login_refused",
+            translation_placeholders={
+                "port": str(self.port),
+                "address": ", ".join(address for address, _why in peers),
+                "why": peers[0][1],
+            },
+        )
+
+    @property
+    def login_summary(self) -> dict[str, Any] | None:
+        """For diagnostics: how many RTSP connections logged in or were refused, and why."""
+        return self._gate.summary() if self._gate is not None else None
+
     async def async_shutdown(self) -> None:
         """Stop everything."""
         ir.async_delete_issue(self.hass, DOMAIN, f"rtsp_no_login_{self.entry.entry_id}")
+        ir.async_delete_issue(self.hass, DOMAIN, f"rtsp_login_refused_{self.entry.entry_id}")
+        if getattr(self, "_refused_recheck", None) is not None:
+            self._refused_recheck()
+            self._refused_recheck = None
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
@@ -917,7 +958,8 @@ class ProofRtsp:
                 if not await self.hass.async_add_executor_job(_port_free, inner):
                     raise RtspError(f"Port {inner} is already in use")
                 rtsp["listen"] = f"127.0.0.1:{inner}"
-                self._gate = RtspGate(self._username, self._password, inner)
+                self._gate = RtspGate(self._username, self._password, inner,
+                                      on_event=self._check_refused)
                 await self._gate.async_start(self.port)
             config = {
                 "api": {"listen": f"127.0.0.1:{api_port}"},

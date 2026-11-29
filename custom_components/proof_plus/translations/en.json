@@ -392,6 +392,10 @@
     "rtsp_no_login": {
       "title": "RTSP is on without a login",
       "description": "The Proof RTSP stream is on (port {port}) with no user name and password, so any device on your network can watch the cameras while they are live.\n\nSet a user name and password under **Configure → RTSP / NVR** and give the same ones to your NVR, or switch RTSP off. This notice goes away once you do."
+    },
+    "rtsp_login_refused": {
+      "title": "A recorder is refused by the RTSP login",
+      "description": "A device at {address} keeps trying to open the Proof RTSP stream (port {port}) and is refused: {why}.\n\nIf it is your NVR, enter in it the same user name and password as under **Configure → RTSP / NVR** here (Hikvision / HiLook: Camera Management, edit the channel). This notice goes away by itself once it logs in, or about a quarter of an hour after it stops trying."
     }
   }
 }

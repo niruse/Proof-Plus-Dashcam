@@ -13,6 +13,7 @@ import importlib.util
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -191,6 +192,99 @@ def test_basic_login_and_wrong_logins():
         upstream.server.close()
 
     asyncio.run(run())
+
+
+def test_why_a_login_is_refused():
+    known = lambda nonce: nonce == "abc"
+    fault = lambda header: gate.login_fault(header, "DESCRIBE", USER, PASSWORD, known)
+    assert fault(None) == gate.NO_LOGIN and fault("") == gate.NO_LOGIN
+    assert fault(digest("DESCRIBE", URL, "abc")) == ""
+    assert fault(digest("DESCRIBE", URL, "abc", password="old")) == gate.WRONG_PASSWORD
+    assert fault(digest("DESCRIBE", URL, "abc", user="proof")) == gate.OTHER_USER
+    assert fault(digest("DESCRIBE", URL, "gone")) == gate.STALE
+    assert fault(digest("DESCRIBE", URL, "abc", realm="else")) == gate.STALE
+    assert fault(basic()) == "" and fault(basic(password="old")) == gate.WRONG_PASSWORD
+    assert fault(basic(user="proof")) == gate.OTHER_USER
+    assert fault("Basic !!!") == gate.MALFORMED and fault("Bearer x") == gate.MALFORMED
+    # the old yes/no still answers for one nonce
+    assert gate.login_ok(digest("DESCRIBE", URL, "abc"), "DESCRIBE", USER, PASSWORD, "abc")
+    assert not gate.login_ok(digest("DESCRIBE", URL, "abc"), "DESCRIBE", USER, PASSWORD, "abd")
+
+
+def test_a_challenge_can_be_answered_on_another_connection():
+    async def run():
+        the_gate, upstream, port = await started()
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        status, headers = await ask(reader, writer, "DESCRIBE", 1)
+        nonce = nonce_of(headers)
+        writer.close()                                   # as some recorders do after a 401
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        status, headers = await ask(reader, writer, "DESCRIBE", 2, digest("DESCRIBE", URL, nonce))
+        assert status == "RTSP/1.0 200 OK" and headers["server"] == ["upstream"]
+        writer.close()
+        # but not for ever
+        assert the_gate._nonce_known(nonce) and not the_gate._nonce_known(nonce, time.time() + gate.NONCE_SECONDS + 1)
+        fresh = the_gate._new_nonce(time.time() + gate.NONCE_SECONDS + 2)
+        assert nonce not in the_gate._nonces and fresh in the_gate._nonces
+        await the_gate.async_stop()
+        upstream.server.close()
+
+    asyncio.run(run())
+
+
+def test_the_gate_says_who_was_refused_and_why(caplog):
+    async def run():
+        events = []
+        the_gate, upstream, port = await started()
+        the_gate._on_event = lambda: events.append(1)
+        # a recorder with the old password: a 401, its answer, another 401, and it hangs up
+        for _ in range(gate.REFUSED_TIMES):
+            reader, writer = await asyncio.open_connection("127.0.0.1", port)
+            status, headers = await ask(reader, writer, "DESCRIBE", 1)
+            status, headers = await ask(reader, writer, "DESCRIBE", 2,
+                                        digest("DESCRIBE", URL, nonce_of(headers), password="old"))
+            assert status == "RTSP/1.0 401 Unauthorized"
+            writer.close()
+            await writer.wait_closed()
+            await asyncio.sleep(0.05)
+        assert the_gate.refused == gate.REFUSED_TIMES and len(events) == gate.REFUSED_TIMES
+        assert the_gate.last_refused["address"] == "127.0.0.1"
+        assert the_gate.last_refused["why"] == gate.WRONG_PASSWORD
+        assert the_gate.refused_peers() == [("127.0.0.1", gate.WRONG_PASSWORD)]
+        assert the_gate.refused_peers(time.time() + gate.REFUSED_WINDOW + 1) == []      # it stopped trying
+        summary = the_gate.summary()
+        assert summary["refused"] == gate.REFUSED_TIMES and summary["passed"] == 0
+        assert PASSWORD not in repr(summary) and "old" not in repr(summary)
+        # one that never sends a login at all
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        await ask(reader, writer, "DESCRIBE", 1)
+        writer.close()
+        await writer.wait_closed()
+        await asyncio.sleep(0.05)
+        assert the_gate.last_refused["why"] == gate.NO_LOGIN
+        # the right login clears it
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        status, headers = await ask(reader, writer, "DESCRIBE", 1)
+        status, headers = await ask(reader, writer, "DESCRIBE", 2, digest("DESCRIBE", URL, nonce_of(headers)))
+        assert status == "RTSP/1.0 200 OK" and the_gate.refused_peers() == [] and the_gate.passed == 1
+        writer.close()
+        await the_gate.async_stop()
+        upstream.server.close()
+
+    import logging
+    with caplog.at_level(logging.INFO, logger="rtsp_gate"):
+        asyncio.run(run())
+    refused = [r.getMessage() for r in caplog.records if "refused:" in r.getMessage()]
+    assert len(refused) == 1 and "127.0.0.1" in refused[0] and gate.WRONG_PASSWORD in refused[0]   # once a minute
+    assert any("accepted" in r.getMessage() for r in caplog.records)
+    assert not any(PASSWORD in r.getMessage() for r in caplog.records)
+
+
+def test_only_so_many_addresses_are_remembered():
+    the_gate = gate.RtspGate(USER, PASSWORD, 1)
+    for n in range(gate.MAX_PEERS + 5):
+        the_gate._note(f"10.0.0.{n}", gate.NO_LOGIN, now=1000.0 + n)
+    assert len(the_gate._peers) == gate.MAX_PEERS and "10.0.0.0" not in the_gate._peers
 
 
 def _ffmpeg() -> str | None:
