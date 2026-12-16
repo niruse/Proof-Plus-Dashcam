@@ -14,7 +14,7 @@ hurrell87/family-locator (MIT).
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 # No fix for this long ends a trip...
@@ -26,6 +26,11 @@ GAP_MAX_SECONDS = 1800
 # Shorter than this is moving the car in its parking place, not a trip.
 MIN_TRIP_METERS = 500
 
+# A road's own limit (km/h), if known, and its name, if it has one.
+RoadLimit = tuple[int | None, str | None]
+
+# Over a road's own limit by more than this is speeding.
+SPEEDING_MARGIN_KMH = 10
 SPEEDING_MIN_SECONDS = 10
 SPEEDING_JOIN_SECONDS = 30
 # Two fixes further apart than this say nothing about the time between them.
@@ -80,31 +85,56 @@ def _same_trip(a: dict[str, Any], b: dict[str, Any]) -> bool:
     return gap <= GAP_MAX_SECONDS and meters(a, b) > GAP_JUMP_METERS
 
 
-def _speeding(points: list[dict[str, Any]], limit: float) -> tuple[int, int]:
-    """How many stretches were over the limit, and for how many seconds."""
-    count = 0
-    total = over = 0.0
+def _speeding(
+    points: list[dict[str, Any]], limit: float, roads: list[RoadLimit]
+) -> list[dict[str, Any]]:
+    """The stretches over the limit, each on roads of one limit, with its top speed."""
+    stretches: list[dict[str, Any]] = []
     last: dict[str, Any] | None = None  # the last point over the limit
     previous: dict[str, Any] | None = None
-    for point in points:
-        if point["speed"] > limit:
-            if last is not None and point["t"] - last["t"] > SPEEDING_JOIN_SECONDS:
-                if over >= SPEEDING_MIN_SECONDS:
-                    count, total = count + 1, total + over
-                over = 0.0
-            if last is not None and last is previous:
+    for point, (road_limit, road) in zip(points, roads):
+        if point["speed"] > (
+            limit if road_limit is None else road_limit + SPEEDING_MARGIN_KMH
+        ):
+            if (
+                last is None
+                or point["t"] - last["t"] > SPEEDING_JOIN_SECONDS
+                or road_limit != stretches[-1]["limit"]
+            ):
+                stretches.append(
+                    {
+                        "start": round(point["t"]),
+                        "seconds": 0.0,
+                        "speed": 0,
+                        "limit": road_limit,
+                        "road": road,
+                    }
+                )
+            elif last is previous:
                 step = point["t"] - last["t"]
                 if step <= SPEEDING_MAX_STEP_SECONDS:
-                    over += step
+                    stretches[-1]["seconds"] += step
+            if round(point["speed"]) > stretches[-1]["speed"]:
+                stretches[-1] |= {"speed": round(point["speed"]), "road": road}
             last = point
         previous = point
-    if over >= SPEEDING_MIN_SECONDS:
-        count, total = count + 1, total + over
-    return count, round(total)
+    return [
+        {**stretch, "seconds": round(stretch["seconds"])}
+        for stretch in stretches
+        if stretch["seconds"] >= SPEEDING_MIN_SECONDS
+    ]
 
 
-def detect_trips(points: list[dict[str, Any]], limit: float) -> list[dict[str, Any]]:
-    """Split sorted points into trips."""
+def detect_trips(
+    points: list[dict[str, Any]],
+    limit: float,
+    road_limits: Callable[[list[dict[str, Any]]], list[RoadLimit]] | None = None,
+) -> list[dict[str, Any]]:
+    """Split sorted points into trips.
+
+    ``road_limits`` gives the road under each point of one trip. ``limit`` is
+    what counts as speeding wherever the road's own limit is not known.
+    """
     groups: list[list[dict[str, Any]]] = []
     for point in points:
         if groups and _same_trip(groups[-1][-1], point):
@@ -114,16 +144,19 @@ def detect_trips(points: list[dict[str, Any]], limit: float) -> list[dict[str, A
 
     trips = []
     for group in groups:
-        distance = 0.0
+        steps = [0.0]
         for a, b in zip(group, group[1:]):
             step = meters(a, b)
-            if step <= max(b["t"] - a["t"], 1) * MAX_SPEED_KMH / 3.6:
-                distance += step
+            possible = max(b["t"] - a["t"], 1) * MAX_SPEED_KMH / 3.6
+            steps.append(step if step <= possible else 0.0)
+        distance = sum(steps)
         if distance < MIN_TRIP_METERS:
             continue
+        roads = road_limits(group) if road_limits else [(None, None)] * len(group)
+        known = sum(step for step, road in zip(steps, roads) if road[0] is not None)
         first, last = group[0], group[-1]
         seconds = last["t"] - first["t"]
-        stretches, over = _speeding(group, limit)
+        stretches = _speeding(group, limit, roads)
         trips.append(
             {
                 "start": round(first["t"]),
@@ -132,8 +165,11 @@ def detect_trips(points: list[dict[str, Any]], limit: float) -> list[dict[str, A
                 "duration_min": round(seconds / 60),
                 "top_speed": round(max(p["speed"] for p in group)),
                 "average_speed": round(distance / seconds * 3.6) if seconds else 0,
-                "speeding": stretches,
-                "speeding_seconds": over,
+                "speeding": len(stretches),
+                "speeding_seconds": sum(s["seconds"] for s in stretches),
+                "speeding_list": stretches,
+                # How much of the trip was on roads whose own limit is known.
+                "known_limit_km": round(known / 1000, 1),
                 "start_lat": first["lat"],
                 "start_lng": first["lng"],
                 "end_lat": last["lat"],
@@ -184,4 +220,5 @@ def totals(trips: Iterable[dict[str, Any]]) -> dict[str, Any]:
         "top_speed": max((t["top_speed"] for t in trips), default=0),
         "speeding": sum(t["speeding"] for t in trips),
         "speeding_seconds": sum(t["speeding_seconds"] for t in trips),
+        "known_limit_km": round(sum(t["known_limit_km"] for t in trips), 1),
     }

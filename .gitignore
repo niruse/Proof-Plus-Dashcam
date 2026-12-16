@@ -7,3 +7,6 @@ test_live*.py
 *.png
 !brands/**/*.png
 !examples/images/*.png
+# The road file and the map it is made from
+*.db
+*.osm.pbf

@@ -66,6 +66,8 @@ DEFAULT_SELFCHECK_INTERVAL = 24
 
 # Driving faster than this (km/h) counts as speeding in the trips.
 DEFAULT_TRIP_SPEED_LIMIT = 120
+# The optional road file in the configuration folder (see tools/build_roads.py).
+ROADS_FILE = "proof_plus_roads.db"
 # Fired on the Home Assistant bus when a trip has ended.
 EVENT_TRIP = "proof_plus_trip_finished"
 

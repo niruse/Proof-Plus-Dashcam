@@ -10,6 +10,7 @@ import logging
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.core import HomeAssistant, callback
@@ -23,8 +24,17 @@ from .const import (
     DEFAULT_TRIP_SPEED_LIMIT,
     DOMAIN,
     EVENT_TRIP,
+    ROADS_FILE,
 )
-from .trips import detect_trips, finished, merge, points_from_track, totals
+from .roads import RoadFile, road_limits
+from .trips import (
+    SPEEDING_MARGIN_KMH,
+    detect_trips,
+    finished,
+    merge,
+    points_from_track,
+    totals,
+)
 
 if TYPE_CHECKING:
     from .coordinator import ProofCoordinator
@@ -57,6 +67,9 @@ class TripLog:
             CONF_TRIP_SPEED_LIMIT, DEFAULT_TRIP_SPEED_LIMIT
         )
         self._store: Store = Store(hass, 1, f"{DOMAIN}.{entry.entry_id}.trips")
+        self._roads = Path(hass.config.path(ROADS_FILE))
+        # What the stored trips were judged by: the limits and the road file.
+        self._rules: list[Any] = []
         self._trips: dict[str, list[dict[str, Any]]] = {}
         # Per dashcam, the end of the newest trip an event was fired for.
         self._announced: dict[str, float] = {}
@@ -70,9 +83,9 @@ class TripLog:
         stored = await self._store.async_load()
         if isinstance(stored, dict):
             self._announced = stored.get("announced") or {}
-            # With another speed limit the old trips have to be judged again.
-            if stored.get("limit") == self.limit:
-                self._trips = stored.get("trips") or {}
+            self._rules = stored.get("rules") or []
+            self._trips = stored.get("trips") or {}
+        await self._async_check_rules()
         self._watch_ignition()
         self._unsubs = [
             self._coordinator.async_add_listener(self._watch_ignition),
@@ -116,9 +129,51 @@ class TripLog:
     async def _async_interval(self, _now: datetime) -> None:
         await self.async_refresh()
 
+    async def _async_check_rules(self) -> None:
+        """Forget the trips when the limits or the road file changed.
+
+        They are read and judged again; the cloud keeps the tracks.
+        """
+
+        def _road_file() -> list[int] | None:
+            try:
+                stat = self._roads.stat()
+            except OSError:
+                return None
+            return [stat.st_size, int(stat.st_mtime)]
+
+        rules = [
+            self.limit,
+            SPEEDING_MARGIN_KMH,
+            await self._hass.async_add_executor_job(_road_file),
+        ]
+        if rules != self._rules:
+            self._rules = rules
+            self._trips = {}
+
+    def _detect(self, track: list[Any]) -> list[dict[str, Any]]:
+        """Work out the trips; in an executor, the road file stays in its thread."""
+        points = points_from_track(track)
+        if self._rules[2] is not None:
+            try:
+                roads = RoadFile(self._roads)
+                try:
+                    return detect_trips(
+                        points, self.limit, lambda trip: road_limits(trip, roads)
+                    )
+                finally:
+                    roads.close()
+            except Exception as err:  # noqa: BLE001 - the trips matter more
+                _LOGGER.warning(
+                    "The road file %s cannot be used (%s: %s); trips are judged by %s km/h",
+                    self._roads, type(err).__name__, err, self.limit,
+                )
+        return detect_trips(points, self.limit)
+
     async def async_refresh(self) -> None:
         """Read what is new for every dashcam."""
         async with self._lock:
+            await self._async_check_rules()
             for device_id in list(self._coordinator.data or {}):
                 try:
                     await self._async_refresh_device(device_id)
@@ -146,9 +201,7 @@ class TripLog:
                 or []
             )
             since = until
-        fresh = await self._hass.async_add_executor_job(
-            lambda: detect_trips(points_from_track(track), self.limit)
-        )
+        fresh = await self._hass.async_add_executor_job(self._detect, track)
         fresh = finished(fresh, now, self._ignition.get(device_id, False))
         trips = merge(stored or [], fresh, now - KEEP_DAYS * DAY)
         if stored is not None and trips == stored:
@@ -157,7 +210,7 @@ class TripLog:
         self._announce(device_id, trips, now)
         self._store.async_delay_save(
             lambda: {
-                "limit": self.limit,
+                "rules": self._rules,
                 "trips": self._trips,
                 "announced": self._announced,
             },
@@ -206,10 +259,18 @@ class TripLog:
 
 def readable(trip: dict[str, Any]) -> dict[str, Any]:
     """A trip with its times as local ISO strings."""
+
+    def _local(stamp: float) -> str:
+        return dt_util.as_local(dt_util.utc_from_timestamp(stamp)).isoformat()
+
     return {
         **trip,
-        "start": dt_util.as_local(dt_util.utc_from_timestamp(trip["start"])).isoformat(),
-        "end": dt_util.as_local(dt_util.utc_from_timestamp(trip["end"])).isoformat(),
+        "start": _local(trip["start"]),
+        "end": _local(trip["end"]),
+        "speeding_list": [
+            {**stretch, "start": _local(stretch["start"])}
+            for stretch in trip["speeding_list"]
+        ],
     }
 
 

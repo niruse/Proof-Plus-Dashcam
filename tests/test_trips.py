@@ -88,6 +88,33 @@ def test_speeding(fast, stretches, seconds):
     assert (trip["speeding"], trip["speeding_seconds"]) == (stretches, seconds)
 
 
+def test_speeding_by_the_road():
+    """100 km/h: fine on a 110 road, speeding on an 80 road, unknown elsewhere."""
+    points = drive(T0, 600, 100)
+
+    def roads(group):
+        assert group == points
+        return [(110, "A")] * 200 + [(80, "B")] * 200 + [(None, "C")] * 201
+
+    (trip,) = trips.detect_trips(points, LIMIT, roads)
+    assert trip["speeding_list"] == [
+        {"start": T0 + 200, "seconds": 199, "speed": 100, "limit": 80, "road": "B"}
+    ]
+    assert (trip["speeding"], trip["speeding_seconds"]) == (1, 199)
+    assert trip["known_limit_km"] == pytest.approx(trip["distance_km"] * 2 / 3, abs=0.1)
+    # A few seconds on the 80 road do not turn the rest into speeding there.
+    (trip,) = trips.detect_trips(
+        points, 99, lambda group: [(None, "C")] * 300 + [(80, "B")] * 6 + [(None, "C")] * 295
+    )
+    assert [(s["limit"], s["seconds"]) for s in trip["speeding_list"]] == [(None, 299), (None, 294)]
+    # The margin: 100 on a 90 road is not over, and where nothing is known the
+    # single limit counts.
+    (trip,) = trips.detect_trips(points, LIMIT, lambda group: [(90, None)] * len(group))
+    assert trip["speeding"] == 0
+    (trip,) = trips.detect_trips(points, 95, lambda group: [(None, None)] * len(group))
+    assert (trip["speeding"], trip["known_limit_km"]) == (1, 0)
+
+
 def test_a_running_trip_waits():
     found = trips.detect_trips(drive(T0, 600, 60), LIMIT)
     end = T0 + 600

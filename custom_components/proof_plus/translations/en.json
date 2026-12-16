@@ -76,7 +76,7 @@
           "live_keepalive": "How long to keep the live stream running after you stop watching. Set 0 to keep it running until you close it (uses cellular data continuously).",
           "settings_interval": "Reading the camera settings connects to the dashcam and uses a little of its mobile data. Leave at 0 to only read them when you press Refresh settings; the last values are remembered between restarts either way.",
           "album_limit": "How many of the newest recordings each album folder lists. Nothing is downloaded — a recording is only fetched from the cloud when you open it — so this just keeps the lists short.",
-          "trip_speed_limit": "The trips count how often, and for how long, the car was above this speed for at least 10 seconds. It is one limit for every road; the integration does not know each road's own limit.",
+          "trip_speed_limit": "The trips count how often, and for how long, the car was above this speed for at least 10 seconds. With a road file (see the README) this only counts on roads whose own limit the map does not have.",
           "selfcheck_interval": "Checks the SIM, signal, server connection, ignition and GPS from what the dashcam last reported. Costs nothing — it uses data already polled.",
           "event_images": "Creates that many image entities holding the newest event snapshots, newest first, so a dashboard can show them as small pictures you tap for the full picture and its details. 0 turns them off.",
           "snapshot_interval": "How often the camera snapshots refresh while the auto-refresh switch is on. Each refresh wakes the dashcam and uses its mobile data.",

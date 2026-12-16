@@ -306,12 +306,13 @@ out from it. Reading it does not wake the dashcam or use its mobile data.
 - **A trip** is one run of the ignition, at least 500 m long. A pause in the track of more than
   2.5 minutes ends it, unless the car reappears elsewhere within half an hour (a tunnel, no reception).
 - **Speeding** counts stretches of at least 10 seconds above one limit for all roads: 120 km/h,
-  changed under **Configure → General** (*Trips: count as speeding above*). The integration does
-  not know the limit of each road.
+  changed under **Configure → General** (*Trips: count as speeding above*). With a
+  [road file](#each-roads-own-limit) it is the road's own limit plus 10 km/h instead.
 - **The week** starts on Sunday.
 
 `Last trip` carries `start`, `end`, `distance_km`, `duration_min`, `top_speed`, `average_speed`,
-`speeding` (stretches), `speeding_seconds` and the start and end positions. `Driven today` and
+`speeding` (stretches), `speeding_seconds`, `speeding_list` (per stretch its `start`, `seconds`, top
+`speed`, the road's `limit` and the `road`; `limit` is empty where the map has none), `known_limit_km` and the start and end positions. `Driven today` and
 `Driven this week` carry the totals and a `trip_list`, newest first.
 
 When a trip ends the event `proof_plus_trip_finished` is fired with the same fields and the
@@ -330,6 +331,30 @@ actions:
         Trip of {{ trigger.event.data.distance_km }} km,
         top speed {{ trigger.event.data.top_speed }} km/h
 ```
+
+### Each road's own limit
+
+A single limit cannot tell 100 km/h on a 90 road from 100 km/h on a 110 road. With a road file in
+the Home Assistant configuration folder, every trip is laid over the roads of
+[OpenStreetMap](https://www.openstreetmap.org/copyright) and judged by the limit of the road it was
+on. This happens on your own machine; no position is sent anywhere.
+
+Make the file once on a computer with Python, from the country's extract at
+[Geofabrik](https://download.geofabrik.de), and copy it to the configuration folder:
+
+```bash
+pip install osmium
+python tools/build_roads.py israel-and-palestine-latest.osm.pbf proof_plus_roads.db
+```
+
+No restart is needed: within half an hour the last 28 days are judged again. Good to know:
+
+- Many roads have no limit in the map. The integration does not guess; there the single limit counts.
+  `known_limit_km` says how much of a trip was on roads with a known limit.
+- Temporary limits are not in the map, and a limit in the map can be wrong or old.
+- Between two close parallel roads the match can pick the wrong one.
+
+Map data © OpenStreetMap contributors, available under the Open Database License.
 
 ## Self-check
 
