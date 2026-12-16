@@ -33,6 +33,7 @@ from .trips import (
     finished,
     merge,
     points_from_track,
+    route,
     totals,
 )
 
@@ -54,6 +55,8 @@ AFTER_IGNITION_OFF = (180, 900)
 REFRESH_INTERVAL = timedelta(minutes=30)
 # A trip found later than this is history, not news.
 EVENT_MAX_AGE = 6 * 3600
+# How many routes stay in memory after somebody looked at them.
+ROUTES_KEPT = 20
 
 
 class TripLog:
@@ -74,6 +77,7 @@ class TripLog:
         # Per dashcam, the end of the newest trip an event was fired for.
         self._announced: dict[str, float] = {}
         self._ignition: dict[str, bool] = {}
+        self._routes: dict[tuple, list[list[Any]]] = {}
         self._timers: dict[tuple[str, int], Callable[[], None]] = {}
         self._unsubs: list[Callable[[], None]] = []
         self._lock = asyncio.Lock()
@@ -151,14 +155,15 @@ class TripLog:
             self._rules = rules
             self._trips = {}
 
-    def _detect(self, track: list[Any]) -> list[dict[str, Any]]:
-        """Work out the trips; in an executor, the road file stays in its thread."""
-        points = points_from_track(track)
+    def _judge(
+        self, work: Callable[..., list[Any]], points: list[dict[str, Any]]
+    ) -> list[Any]:
+        """Run ``work`` with the road file; in an executor, the file stays in its thread."""
         if self._rules[2] is not None:
             try:
                 roads = RoadFile(self._roads)
                 try:
-                    return detect_trips(
+                    return work(
                         points, self.limit, lambda trip: road_limits(trip, roads)
                     )
                 finally:
@@ -168,7 +173,33 @@ class TripLog:
                     "The road file %s cannot be used (%s: %s); trips are judged by %s km/h",
                     self._roads, type(err).__name__, err, self.limit,
                 )
-        return detect_trips(points, self.limit)
+        return work(points, self.limit)
+
+    def _detect(self, track: list[Any]) -> list[dict[str, Any]]:
+        """Work out the trips of a track."""
+        return self._judge(detect_trips, points_from_track(track))
+
+    async def async_route(self, device_id: str, start: float) -> list[list[Any]] | None:
+        """The line of the trip that began at ``start``, or None if there is no such trip.
+
+        Read from the cloud when somebody looks; the last few are remembered.
+        """
+        trip = next(
+            (t for t in self.trips(device_id) if abs(t["start"] - start) < 1), None
+        )
+        if trip is None:
+            return None
+        key = (device_id, trip["start"], trip["end"], str(self._rules))
+        if key not in self._routes:
+            track = await self._coordinator.client.async_get_track(
+                device_id, (trip["start"] - 1) * 1000, (trip["end"] + 1) * 1000
+            )
+            self._routes[key] = await self._hass.async_add_executor_job(
+                self._judge, route, points_from_track(track or [])
+            )
+            while len(self._routes) > ROUTES_KEPT:
+                self._routes.pop(next(iter(self._routes)))
+        return self._routes[key]
 
     async def async_refresh(self) -> None:
         """Read what is new for every dashcam."""

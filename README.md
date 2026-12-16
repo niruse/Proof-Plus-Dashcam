@@ -332,6 +332,13 @@ actions:
         top speed {{ trigger.event.data.top_speed }} km/h
 ```
 
+### The route of a trip
+
+The action `proof_plus.get_trip_route` returns the line of one trip for a map. Give it the dashcam
+(`device_id`) and the trip's `start` as it stands in `trip_list`. It answers with `points`, each
+`[time, latitude, longitude, speed, speeding]`, thinned to what a map needs. The track is read from
+the cloud when the action is called; the routes are not stored.
+
 ### Each road's own limit
 
 A single limit cannot tell 100 km/h on a 90 road from 100 km/h on a 110 road. With a road file in

@@ -143,3 +143,33 @@ def test_totals():
     assert (total["trips"], total["duration_min"], total["top_speed"]) == (2, 20, 90)
     assert total["distance_km"] == pytest.approx(25, abs=0.2)
     assert trips.totals([])["distance_km"] == 0
+
+
+def test_route_keeps_the_line_and_marks_the_speeding():
+    points = drive(T0, 300, 90)
+    fast = drive(T0 + 301, 60, 140, lat=points[-1]["lat"] + 0.0003)
+    slow = drive(T0 + 362, 300, 90, lat=fast[-1]["lat"] + 0.0003)
+    everything = points + fast + slow
+    line = trips.route(everything, LIMIT)
+    assert len(line) < 12  # a straight road needs few points
+    assert line[0][:3] == [T0, 10.0, 20.0] and line[-1][0] == T0 + 662
+    red = [row for row in line if row[4]]
+    assert (red[0][0], red[-1][0]) == (T0 + 301, T0 + 361)
+    (trip,) = trips.detect_trips(everything, LIMIT)
+    assert trip["speeding"] == 1
+    assert "end" not in trip["speeding_list"][0]
+
+
+def test_route_keeps_corners_and_handles_little():
+    north = drive(T0, 100, 60)
+    east = [
+        {"t": T0 + 101 + i, "lat": north[-1]["lat"], "lng": 20.0 + 0.00015 * (i + 1), "speed": 60}
+        for i in range(100)
+    ]
+    line = trips.route(north + east, LIMIT)
+    assert any(abs(row[0] - (T0 + 100)) <= 1 for row in line)
+    assert trips.route([], LIMIT) == []
+    assert len(trips.route(north[:1], LIMIT)) == 1
+    # A few seconds over the limit are no stretch, so they are not marked either.
+    blip = drive(T0, 60, 90) + drive(T0 + 61, 5, 140, lat=10.02) + drive(T0 + 67, 60, 90, lat=10.03)
+    assert not any(row[4] for row in trips.route(blip, LIMIT))

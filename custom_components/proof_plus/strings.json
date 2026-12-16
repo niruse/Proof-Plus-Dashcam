@@ -382,6 +382,20 @@
           "description": "The dashcams to stop; all of them if left empty."
         }
       }
+    },
+    "get_trip_route": {
+      "name": "Get the route of a trip",
+      "description": "Returns the line of one trip for a map. It is read from the Proof cloud, not from the dashcam.",
+      "fields": {
+        "device_id": {
+          "name": "Dashcam",
+          "description": "The dashcam that made the trip."
+        },
+        "start": {
+          "name": "Start",
+          "description": "When the trip began, as in the trip list of the 'Driven this week' sensor."
+        }
+      }
     }
   },
   "issues": {

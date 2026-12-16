@@ -108,6 +108,7 @@ def _speeding(
                         "speed": 0,
                         "limit": road_limit,
                         "road": road,
+                        "end": point["t"],
                     }
                 )
             elif last is previous:
@@ -116,6 +117,7 @@ def _speeding(
                     stretches[-1]["seconds"] += step
             if round(point["speed"]) > stretches[-1]["speed"]:
                 stretches[-1] |= {"speed": round(point["speed"]), "road": road}
+            stretches[-1]["end"] = point["t"]
             last = point
         previous = point
     return [
@@ -156,7 +158,10 @@ def detect_trips(
         known = sum(step for step, road in zip(steps, roads) if road[0] is not None)
         first, last = group[0], group[-1]
         seconds = last["t"] - first["t"]
-        stretches = _speeding(group, limit, roads)
+        stretches = [
+            {key: value for key, value in stretch.items() if key != "end"}
+            for stretch in _speeding(group, limit, roads)
+        ]
         trips.append(
             {
                 "start": round(first["t"]),
@@ -177,6 +182,63 @@ def detect_trips(
             }
         )
     return trips
+
+
+def _thin(points: list[dict[str, Any]], tolerance: float) -> list[int]:
+    """The fixes that keep the line within ``tolerance`` metres (Douglas-Peucker)."""
+    lng_m = 111_195 * math.cos(math.radians(points[0]["lat"]))
+    flat = [(p["lng"] * lng_m, p["lat"] * 111_195) for p in points]
+    keep = {0, len(points) - 1}
+    todo = [(0, len(points) - 1)]
+    while todo:
+        first, last = todo.pop()
+        (x1, y1), (x2, y2) = flat[first], flat[last]
+        dx, dy = x2 - x1, y2 - y1
+        length = dx * dx + dy * dy
+        worst, at = tolerance, None
+        for index in range(first + 1, last):
+            x, y = flat[index][0] - x1, flat[index][1] - y1
+            along = max(0.0, min(1.0, (x * dx + y * dy) / length)) if length else 0.0
+            off = math.hypot(x - along * dx, y - along * dy)
+            if off > worst:
+                worst, at = off, index
+        if at is not None:
+            keep.add(at)
+            todo += [(first, at), (at, last)]
+    return sorted(keep)
+
+
+def route(
+    points: list[dict[str, Any]],
+    limit: float,
+    road_limits: Callable[[list[dict[str, Any]]], list[RoadLimit]] | None = None,
+    tolerance: float = 8,
+) -> list[list[Any]]:
+    """The line of one trip for a map: rows of t, lat, lng, speed and speeding.
+
+    Speeding is true inside the same stretches ``detect_trips`` counts; their
+    first and last fix are always in the line.
+    """
+    if not points:
+        return []
+    roads = road_limits(points) if road_limits else [(None, None)] * len(points)
+    stretches = _speeding(points, limit, roads)
+    over = [
+        any(s["start"] <= round(p["t"]) and p["t"] <= s["end"] for s in stretches)
+        for p in points
+    ]
+    edges = [i for i in range(1, len(points)) if over[i] != over[i - 1]]
+    keep = {*_thin(points, tolerance), *edges, *(i - 1 for i in edges)}
+    return [
+        [
+            round(points[i]["t"]),
+            round(points[i]["lat"], 6),
+            round(points[i]["lng"], 6),
+            round(points[i]["speed"]),
+            over[i],
+        ]
+        for i in sorted(keep)
+    ]
 
 
 def finished(trips: list[dict[str, Any]], now: float, ignition: bool) -> list[dict[str, Any]]:

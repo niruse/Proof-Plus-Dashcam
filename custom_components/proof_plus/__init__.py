@@ -15,10 +15,18 @@ from homeassistant.const import (
     EVENT_HOMEASSISTANT_STOP,
     Platform,
 )
-from homeassistant.core import Event, HomeAssistant, ServiceCall, callback
+from homeassistant.core import (
+    Event,
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+    callback,
+)
 from homeassistant.exceptions import (
     ConfigEntryAuthFailed,
     ConfigEntryNotReady,
+    HomeAssistantError,
     ServiceValidationError,
 )
 from homeassistant.helpers import config_validation as cv
@@ -28,7 +36,7 @@ from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .api import ProofApiClient, ProofAuthError, ProofConnectionError
+from .api import ProofApiClient, ProofAuthError, ProofConnectionError, ProofError
 from .const import (
     CONF_DEBUG_LOGS,
     CONF_ENABLE_LIVE,
@@ -60,7 +68,9 @@ from .triplog import TripLog
 
 SERVICE_RTSP_TRIGGER = "rtsp_trigger"
 SERVICE_RTSP_STOP = "rtsp_stop"
+SERVICE_TRIP_ROUTE = "get_trip_route"
 ATTR_MINUTES = "minutes"
+ATTR_START = "start"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -72,6 +82,9 @@ RTSP_TRIGGER_SCHEMA = vol.Schema(
             vol.Coerce(float), vol.Range(min=0.5, max=1440)
         ),
     }
+)
+TRIP_ROUTE_SCHEMA = vol.Schema(
+    {vol.Required(ATTR_DEVICE_ID): cv.string, vol.Required(ATTR_START): cv.datetime}
 )
 RTSP_STOP_SCHEMA = vol.Schema({vol.Optional(ATTR_DEVICE_ID): _DEVICE_IDS})
 
@@ -130,7 +143,7 @@ def _rtsp_targets(hass: HomeAssistant, call: ServiceCall) -> list[tuple[ProofRts
 
 @callback
 def _async_register_services(hass: HomeAssistant) -> None:
-    """Register the RTSP actions (once, for every entry)."""
+    """Register the actions (once, for every entry)."""
     if hass.services.has_service(DOMAIN, SERVICE_RTSP_TRIGGER):
         return
 
@@ -153,6 +166,32 @@ def _async_register_services(hass: HomeAssistant) -> None:
         for rtsp, dashcam in _rtsp_targets(hass, call):
             rtsp.stop(dashcam)
 
+    async def _trip_route(call: ServiceCall) -> ServiceResponse:
+        """The line of one trip, for a map."""
+        device = dr.async_get(hass).async_get(call.data[ATTR_DEVICE_ID])
+        idents = {i[1] for i in device.identifiers if i[0] == DOMAIN} if device else set()
+        start = call.data[ATTR_START]
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=dt_util.get_default_time_zone())
+        for coordinator in hass.data.get(DOMAIN, {}).values():
+            for dashcam in idents & set(coordinator.data or {}):
+                try:
+                    points = await coordinator.trip_log.async_route(
+                        dashcam, start.timestamp()
+                    )
+                except ProofError as err:
+                    raise HomeAssistantError(f"The route could not be read: {err}") from err
+                if points is not None:
+                    return {"points": points}
+        raise ServiceValidationError("No trip of this dashcam began at that time")
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_TRIP_ROUTE,
+        _trip_route,
+        schema=TRIP_ROUTE_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
     hass.services.async_register(
         DOMAIN, SERVICE_RTSP_TRIGGER, _trigger, schema=RTSP_TRIGGER_SCHEMA
     )
@@ -357,4 +396,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if not hass.data[DOMAIN]:
             hass.services.async_remove(DOMAIN, SERVICE_RTSP_TRIGGER)
             hass.services.async_remove(DOMAIN, SERVICE_RTSP_STOP)
+            hass.services.async_remove(DOMAIN, SERVICE_TRIP_ROUTE)
     return unload_ok

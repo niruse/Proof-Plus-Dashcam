@@ -20,3 +20,15 @@ rtsp_stop:
         device:
           integration: proof_plus
           multiple: true
+get_trip_route:
+  fields:
+    device_id:
+      required: true
+      selector:
+        device:
+          integration: proof_plus
+    start:
+      required: true
+      example: "2026-12-16T08:24:20+02:00"
+      selector:
+        datetime:
