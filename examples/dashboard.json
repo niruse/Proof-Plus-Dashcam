@@ -197,6 +197,22 @@
               ]
             }
           ]
+        },
+        {
+          "type": "grid",
+          "column_span": 2,
+          "cards": [
+            {
+              "type": "heading",
+              "heading": "Trips",
+              "icon": "mdi:map-marker-path",
+              "heading_style": "title"
+            },
+            {
+              "type": "custom:car-trips-card",
+              "entity": "sensor.YOUR_DEVICE_driven_this_week"
+            }
+          ]
         }
       ]
     },

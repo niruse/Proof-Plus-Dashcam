@@ -24,6 +24,7 @@ Per dashcam on your account:
 
 | Entity | Description |
 |---|---|
+| Dashboard card **Car Trips** | Trips, speed, speeding and the route on a map. Comes with the integration and loads by itself (see [The trips card](#the-trips-card)) |
 | `device_tracker` | Live GPS position (works with the map card and zones) |
 | `binary_sensor` Online | Device connected to the cloud |
 | `binary_sensor` Ignition | ACC / ignition state |
@@ -67,6 +68,9 @@ unless you turn it on:
 1. HACS → Integrations → ⋮ → **Custom repositories**
 2. Add `https://github.com/niruse/Proof-Plus-Dashcam` as an **Integration**
 3. Install **Proof Plus** and restart Home Assistant
+
+The [trips card](#the-trips-card) is installed with it, also by the manual way below. There is no
+dashboard resource to add and no separate card to download.
 
 ### Manual
 
@@ -224,7 +228,8 @@ won — one card each keeps it honest.
 
 ### Location
 
-Where the car is now, its recent track, and the trip figures.
+Where the car is now, its recent track, the trip figures and the [trips card](#the-trips-card)
+(added after this picture was taken).
 
 ![Location tab](examples/images/dashboard-location.png)
 
@@ -331,6 +336,40 @@ actions:
         Trip of {{ trigger.event.data.distance_km }} km,
         top speed {{ trigger.event.data.top_speed }} km/h
 ```
+
+### The trips card
+
+![The trips card](examples/images/trips-card.png)
+
+*Invented trips on an invented route. Map © OpenStreetMap contributors.*
+
+The week or today at a glance: distance, number of trips, driving time, top speed, speeding, the
+kilometres of each day, and the trips. Choose a day or a trip and the map shows its route, in red
+where the car was over the limit. While the ignition is on, the card says so and shows the speed.
+
+The card comes with the integration (1.3.0 and later) and loads by itself. After the restart:
+
+1. Reload the page once (in the mobile app: close it and open it again).
+2. Open a dashboard, press edit, **Add card**, and look for **Car Trips**.
+3. Choose the dashcam's **Driven this week** sensor. Nothing else is needed.
+
+Or in YAML:
+
+```yaml
+type: custom:car-trips-card
+entity: sensor.YOUR_DEVICE_driven_this_week
+```
+
+| Option | Description |
+|---|---|
+| `entity` | **Required.** The dashcam's *Driven this week* sensor |
+| `title` | The name at the top |
+| `lang` | `he`, `en` or `ru`. Without it, the language of the Home Assistant user |
+| `ignition`, `speed` | Sensors for "driving now". Without them, the dashcam's own |
+| `last_trip` | The trip shown while the week is still empty. Without it, the dashcam's own |
+
+Set `ignition` and `speed` when another device in the car reports faster, such as a head unit of
+the [TEYES integration](https://github.com/niruse/TEYES-Dashcam).
 
 ### The route of a trip
 
