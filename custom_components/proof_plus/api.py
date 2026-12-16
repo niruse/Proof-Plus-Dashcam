@@ -427,5 +427,8 @@ class ProofApiClient:
             "POST",
             "/devapp/track",
             data={"did": device_id, "st": start_ms, "et": end_ms, "locale": locale},
+            # A refusal here must not cost the session: renewing it can fail
+            # and then needs an SMS code. The regular poll looks after it.
+            _retry=False,
         )
         return payload.get("data", [])

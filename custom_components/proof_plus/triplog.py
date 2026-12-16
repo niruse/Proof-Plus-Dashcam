@@ -124,6 +124,8 @@ class TripLog:
                     await self._async_refresh_device(device_id)
                 except ProofError as err:
                     _LOGGER.debug("Trips of %s could not be read: %s", device_id, err)
+                except Exception:  # noqa: BLE001 - try again on the next round
+                    _LOGGER.exception("Trips of %s could not be worked out", device_id)
 
     async def _async_refresh_device(self, device_id: str) -> None:
         now = time.time()

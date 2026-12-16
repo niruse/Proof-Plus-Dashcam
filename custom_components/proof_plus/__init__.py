@@ -1,6 +1,7 @@
 """The Proof Plus integration."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -60,6 +61,8 @@ from .triplog import TripLog
 SERVICE_RTSP_TRIGGER = "rtsp_trigger"
 SERVICE_RTSP_STOP = "rtsp_stop"
 ATTR_MINUTES = "minutes"
+
+_LOGGER = logging.getLogger(__name__)
 
 _DEVICE_IDS = vol.All(cv.ensure_list, [cv.string])
 RTSP_TRIGGER_SCHEMA = vol.Schema(
@@ -220,7 +223,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     # The trips come from the cloud's track, so they cost the dashcam nothing.
     coordinator.trip_log = TripLog(hass, coordinator)
     entry.async_on_unload(coordinator.trip_log.stop)
-    await coordinator.trip_log.async_start()
+    try:
+        await coordinator.trip_log.async_start()
+    except Exception:  # noqa: BLE001 - the tracker and alerts matter more
+        _LOGGER.exception("The trips could not be started")
 
     # Remember exactly which platforms were set up, so that a later options
     # change (which alters _platforms_for) unloads the right ones.
