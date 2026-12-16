@@ -29,6 +29,9 @@ Per dashcam on your account:
 | `binary_sensor` Ignition | ACC / ignition state |
 | `sensor` Speed | Current GPS speed (km/h) |
 | `sensor` Total distance | Cumulative odometer reported by the device (km) |
+| `sensor` Last trip | When the last trip ended; the trip itself is in the attributes (see [Trips](#trips)) |
+| `sensor` Last trip top speed | Top speed of that trip (km/h) |
+| `sensor` Driven today / Driven this week | Distance, with the number of trips, time, top speed, speeding and the list of trips as attributes |
 | `sensor` Altitude / Heading | Last GPS fix details |
 | `sensor` Device temperature | Internal device temperature (°C) |
 | `sensor` GSM signal | Cellular signal strength (dBm) |
@@ -291,6 +294,43 @@ so a working-but-idle connection can be told from a broken one: `listening`, `co
 `session_id`, `frames_received`, `replies_received` and `alerts_received`. `replies_received`
 counts answers from the server, so anything above zero means the socket is genuinely two-way.
 
+## Trips
+
+The positions Home Assistant polls cannot show a trip: during a drive the status the cloud hands
+out may freeze. The cloud does keep the full track behind the app's route screen, about one fix a
+second with its speed, so the integration reads that track when a trip is over and works the trips
+out from it. Reading it does not wake the dashcam or use its mobile data.
+
+- **When:** 3 and 15 minutes after the ignition goes off, and every 30 minutes. The first time it
+  goes back 28 days; trips are kept for 35 days.
+- **A trip** is one run of the ignition, at least 500 m long. A pause in the track of more than
+  2.5 minutes ends it, unless the car reappears elsewhere within half an hour (a tunnel, no reception).
+- **Speeding** counts stretches of at least 10 seconds above one limit for all roads: 120 km/h,
+  changed under **Configure → General** (*Trips: count as speeding above*). The integration does
+  not know the limit of each road.
+- **The week** starts on Sunday.
+
+`Last trip` carries `start`, `end`, `distance_km`, `duration_min`, `top_speed`, `average_speed`,
+`speeding` (stretches), `speeding_seconds` and the start and end positions. `Driven today` and
+`Driven this week` carry the totals and a `trip_list`, newest first.
+
+When a trip ends the event `proof_plus_trip_finished` is fired with the same fields and the
+dashcam's `device_id`:
+
+```yaml
+triggers:
+  - trigger: event
+    event_type: proof_plus_trip_finished
+conditions:
+  - "{{ trigger.event.data.speeding > 0 }}"
+actions:
+  - action: notify.persistent_notification
+    data:
+      message: >-
+        Trip of {{ trigger.event.data.distance_km }} km,
+        top speed {{ trigger.event.data.top_speed }} km/h
+```
+
 ## Self-check
 
 A self-check mirrors the app's own screen: it judges the SIM, mobile signal, server connection,
@@ -356,6 +396,9 @@ Established by analysing the mobile app's traffic and its (Hermes) JavaScript bu
 - **Signed endpoints:** `user/devices`, `user/profile`, `user/sysconfig`, and `cloud/files` (the
   media list — `type=shake` for impact clips, `type=coll` for collisions; the files themselves are
   then plain unsigned GETs from `fs-p106.2proof.co.il`).
+- **Track:** `POST /devapp/track` with the form fields `did`, `st` and `et` (epoch ms) returns every
+  fix in that time: `gps.time` (epoch ms), `lat`, `lng` and `speed` (km/h). A week is about 26,000
+  fixes and takes some 3 seconds.
 - **WebSocket:** `ws://…:8282/imclient` authenticates with just the token
   (`[2,0,{"token":"…","info":{…}}]` → `[1,0,0,{"sid":"…"}]`, no signature). It carries WebRTC
   signalling to the device and generic RPC `[5,<seq>,["s.<method>",…]]`, so a live-video or command
@@ -368,3 +411,6 @@ Established by analysing the mobile app's traffic and its (Hermes) JavaScript bu
 Inspired by [dimagoltsman/ha-proof-dashcam-integration](https://github.com/dimagoltsman/ha-proof-dashcam-integration),
 which targeted the older Proof API. This integration was built by analyzing the current
 Proof mobile app traffic (API v5).
+
+The speeding rule in the trips follows
+[hurrell87/family-locator](https://github.com/hurrell87/family-locator) (MIT).

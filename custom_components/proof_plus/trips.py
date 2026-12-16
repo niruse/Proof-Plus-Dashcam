@@ -1,0 +1,187 @@
+"""Trips worked out from the dashcam's track in the Proof cloud.
+
+Pure Python with no Home Assistant imports, so it can be tested on its own.
+
+The positions Home Assistant polls are too few for this: the status the cloud
+hands out can freeze for a whole drive. The track behind the app's route screen
+keeps every fix, about one a second with the GPS speed (km/h), and only while
+the ignition is on. So a pause in the track is the ignition being off, and that
+is what separates two trips.
+
+The speeding rule (a minimum time over the limit, short dips joined) follows
+hurrell87/family-locator (MIT).
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Iterable
+from typing import Any
+
+# No fix for this long ends a trip...
+TRIP_GAP_SECONDS = 150
+# ...unless the car came back somewhere else: then it drove on without GPS or
+# mobile data, and the trip goes on.
+GAP_JUMP_METERS = 400
+GAP_MAX_SECONDS = 1800
+# Shorter than this is moving the car in its parking place, not a trip.
+MIN_TRIP_METERS = 500
+
+SPEEDING_MIN_SECONDS = 10
+SPEEDING_JOIN_SECONDS = 30
+# Two fixes further apart than this say nothing about the time between them.
+SPEEDING_MAX_STEP_SECONDS = 10
+# A fix no car could have reached is a GPS error.
+MAX_SPEED_KMH = 250
+
+
+def meters(a: dict[str, Any], b: dict[str, Any]) -> float:
+    """Distance between two points."""
+    lat1, lng1, lat2, lng2 = map(math.radians, (a["lat"], a["lng"], b["lat"], b["lng"]))
+    h = (
+        math.sin((lat2 - lat1) / 2) ** 2
+        + math.cos(lat1) * math.cos(lat2) * math.sin((lng2 - lng1) / 2) ** 2
+    )
+    return 2 * 6371000 * math.asin(math.sqrt(min(1.0, h)))
+
+
+def points_from_track(track: Iterable[Any]) -> list[dict[str, Any]]:
+    """The usable fixes of a track, oldest first: t (epoch s), lat, lng, speed."""
+    found: dict[float, dict[str, Any]] = {}
+    for row in track:
+        gps = row.get("gps") if isinstance(row, dict) else None
+        if not isinstance(gps, dict) or not gps.get("valid"):
+            continue
+        try:
+            stamp = float(gps["time"])
+            lat, lng = float(gps["lat"]), float(gps["lng"])
+            speed = float(gps.get("speed") or 0)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not stamp or not (lat or lng):
+            continue
+        # The track counts in milliseconds, the device status in seconds.
+        if stamp > 1e11:
+            stamp /= 1000
+        found[stamp] = {"t": stamp, "lat": lat, "lng": lng, "speed": speed}
+
+    points: list[dict[str, Any]] = []
+    for stamp in sorted(found):
+        point = found[stamp]
+        if not 0 <= point["speed"] <= MAX_SPEED_KMH:
+            continue
+        points.append(point)
+    return points
+
+
+def _same_trip(a: dict[str, Any], b: dict[str, Any]) -> bool:
+    gap = b["t"] - a["t"]
+    if gap <= TRIP_GAP_SECONDS:
+        return True
+    return gap <= GAP_MAX_SECONDS and meters(a, b) > GAP_JUMP_METERS
+
+
+def _speeding(points: list[dict[str, Any]], limit: float) -> tuple[int, int]:
+    """How many stretches were over the limit, and for how many seconds."""
+    count = 0
+    total = over = 0.0
+    last: dict[str, Any] | None = None  # the last point over the limit
+    previous: dict[str, Any] | None = None
+    for point in points:
+        if point["speed"] > limit:
+            if last is not None and point["t"] - last["t"] > SPEEDING_JOIN_SECONDS:
+                if over >= SPEEDING_MIN_SECONDS:
+                    count, total = count + 1, total + over
+                over = 0.0
+            if last is not None and last is previous:
+                step = point["t"] - last["t"]
+                if step <= SPEEDING_MAX_STEP_SECONDS:
+                    over += step
+            last = point
+        previous = point
+    if over >= SPEEDING_MIN_SECONDS:
+        count, total = count + 1, total + over
+    return count, round(total)
+
+
+def detect_trips(points: list[dict[str, Any]], limit: float) -> list[dict[str, Any]]:
+    """Split sorted points into trips."""
+    groups: list[list[dict[str, Any]]] = []
+    for point in points:
+        if groups and _same_trip(groups[-1][-1], point):
+            groups[-1].append(point)
+        else:
+            groups.append([point])
+
+    trips = []
+    for group in groups:
+        distance = 0.0
+        for a, b in zip(group, group[1:]):
+            step = meters(a, b)
+            if step <= max(b["t"] - a["t"], 1) * MAX_SPEED_KMH / 3.6:
+                distance += step
+        if distance < MIN_TRIP_METERS:
+            continue
+        first, last = group[0], group[-1]
+        seconds = last["t"] - first["t"]
+        stretches, over = _speeding(group, limit)
+        trips.append(
+            {
+                "start": round(first["t"]),
+                "end": round(last["t"]),
+                "distance_km": round(distance / 1000, 1),
+                "duration_min": round(seconds / 60),
+                "top_speed": round(max(p["speed"] for p in group)),
+                "average_speed": round(distance / seconds * 3.6) if seconds else 0,
+                "speeding": stretches,
+                "speeding_seconds": over,
+                "start_lat": first["lat"],
+                "start_lng": first["lng"],
+                "end_lat": last["lat"],
+                "end_lng": last["lng"],
+            }
+        )
+    return trips
+
+
+def finished(trips: list[dict[str, Any]], now: float, ignition: bool) -> list[dict[str, Any]]:
+    """Leave out a last trip that may still be going on."""
+    if not trips:
+        return []
+    quiet = now - trips[-1]["end"]
+    # With the ignition on, a quiet track may be a tunnel or no reception.
+    if quiet > (GAP_MAX_SECONDS if ignition else TRIP_GAP_SECONDS):
+        return trips
+    return trips[:-1]
+
+
+def merge(
+    stored: list[dict[str, Any]], fresh: list[dict[str, Any]], keep_after: float
+) -> list[dict[str, Any]]:
+    """Put newly read trips among the stored ones, oldest first.
+
+    The same trip read twice overlaps itself; the longer reading is the more
+    complete one (the first can miss an end that was uploaded late, or a start
+    before the hours that were asked for). A stored trip the cloud no longer
+    shows stays.
+    """
+    result: list[dict[str, Any]] = []
+    # On equal length the fresh one comes first, so a new speed limit counts.
+    for trip in sorted([*fresh, *stored], key=lambda t: t["start"] - t["end"]):
+        if trip["end"] >= keep_after and not any(
+            t["start"] <= trip["end"] and trip["start"] <= t["end"] for t in result
+        ):
+            result.append(trip)
+    return sorted(result, key=lambda trip: trip["start"])
+
+
+def totals(trips: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    """Sum trips up."""
+    trips = list(trips)
+    return {
+        "trips": len(trips),
+        "distance_km": round(sum(t["distance_km"] for t in trips), 1),
+        "duration_min": sum(t["duration_min"] for t in trips),
+        "top_speed": max((t["top_speed"] for t in trips), default=0),
+        "speeding": sum(t["speeding"] for t in trips),
+        "speeding_seconds": sum(t["speeding_seconds"] for t in trips),
+    }

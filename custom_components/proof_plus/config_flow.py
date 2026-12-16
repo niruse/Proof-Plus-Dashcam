@@ -60,6 +60,7 @@ from .const import (
     CONF_TOKEN_EXPIRES,
     CONF_SCAN_INTERVAL,
     CONF_SELFCHECK_INTERVAL,
+    CONF_TRIP_SPEED_LIMIT,
     CONF_SETTINGS_INTERVAL,
     CONF_SNAPSHOT_INTERVAL,
     DEFAULT_ALBUM_LIMIT,
@@ -70,6 +71,7 @@ from .const import (
     DEFAULT_SETTINGS_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
     DEFAULT_SELFCHECK_INTERVAL,
+    DEFAULT_TRIP_SPEED_LIMIT,
     DEFAULT_SNAPSHOT_INTERVAL,
     DEFAULT_RTSP_ALERT_MINUTES,
     DEFAULT_RTSP_ALERTS,
@@ -453,6 +455,12 @@ class ProofOptionsFlow(OptionsFlow):
                             CONF_SELFCHECK_INTERVAL, DEFAULT_SELFCHECK_INTERVAL
                         ),
                     ): vol.All(vol.Coerce(int), vol.Range(min=0, max=168)),
+                    vol.Required(
+                        CONF_TRIP_SPEED_LIMIT,
+                        default=options.get(
+                            CONF_TRIP_SPEED_LIMIT, DEFAULT_TRIP_SPEED_LIMIT
+                        ),
+                    ): vol.All(vol.Coerce(int), vol.Range(min=30, max=200)),
                     vol.Required(
                         CONF_SNAPSHOT_INTERVAL,
                         default=options.get(

@@ -18,6 +18,7 @@ CONF_SETTINGS_INTERVAL = "settings_interval"
 CONF_ALBUM_LIMIT = "album_limit"
 CONF_SELFCHECK_INTERVAL = "selfcheck_interval"
 CONF_EVENT_IMAGES = "event_images"
+CONF_TRIP_SPEED_LIMIT = "trip_speed_limit"
 CONF_SNAPSHOT_INTERVAL = "snapshot_interval"
 CONF_MESSAGE_IMAGES = "message_images"
 # Log at debug level, and keep the newest lines for the diagnostics download.
@@ -62,6 +63,11 @@ ATTRIBUTION = "Data provided by 2proof.co.il"
 # How often to run the self-check, in hours. Daily by default; 0 disables the
 # schedule and leaves the button.
 DEFAULT_SELFCHECK_INTERVAL = 24
+
+# Driving faster than this (km/h) counts as speeding in the trips.
+DEFAULT_TRIP_SPEED_LIMIT = 120
+# Fired on the Home Assistant bus when a trip has ended.
+EVENT_TRIP = "proof_plus_trip_finished"
 
 # The signal bands the app shows on its self-check screen. Anything from
 # "bad" down is treated as a problem.

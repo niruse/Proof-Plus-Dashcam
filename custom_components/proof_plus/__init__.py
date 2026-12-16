@@ -55,6 +55,7 @@ from .debug import apply as apply_debug_logs
 from .deps import async_ensure_aiortc
 from .messages import EVENT_MESSAGE, ProofMessageListener
 from .rtsp import ProofRtsp
+from .triplog import TripLog
 
 SERVICE_RTSP_TRIGGER = "rtsp_trigger"
 SERVICE_RTSP_STOP = "rtsp_stop"
@@ -215,6 +216,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     async_clear_login_notice(hass, entry)
     # The RTSP output exists in every mode, so its controls can switch it on.
     coordinator.rtsp = ProofRtsp(hass, entry, coordinator)
+
+    # The trips come from the cloud's track, so they cost the dashcam nothing.
+    coordinator.trip_log = TripLog(hass, coordinator)
+    entry.async_on_unload(coordinator.trip_log.stop)
+    await coordinator.trip_log.async_start()
 
     # Remember exactly which platforms were set up, so that a later options
     # change (which alters _platforms_for) unloads the right ones.

@@ -180,6 +180,8 @@ class ProofCoordinator(DataUpdateCoordinator[dict[str, dict[str, Any]]]):
         # Alerts the cloud has pushed, newest first, per dashcam.
         self.messages: dict[str, list[dict[str, Any]]] = {}
         self.message_listener: Any = None
+        # The trips read from the cloud (see triplog.TripLog).
+        self.trip_log: Any = None
         # Snapshot images register themselves here so the refresh button can
         # find them without reaching into Home Assistant's platform internals.
         self.snapshot_images: dict[str, list[Any]] = {}

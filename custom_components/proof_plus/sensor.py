@@ -29,6 +29,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .coordinator import ProofCoordinator, gps_fix_fresh, last_report
 from .entity import ProofEntity
+from .triplog import TripLog, readable, totals
 
 
 def _gps(dev: dict[str, Any]) -> dict[str, Any]:
@@ -179,6 +180,10 @@ async def async_setup_entry(
         entities.append(ProofMessageSensor(coordinator, device_id))
         entities.append(ProofSelfCheckRunSensor(coordinator, device_id))
         entities.append(ProofSessionSensor(coordinator, device_id))
+        entities.append(ProofLastTripSensor(coordinator, device_id))
+        entities.append(ProofLastTripTopSpeedSensor(coordinator, device_id))
+        entities.append(ProofDrivenSensor(coordinator, device_id, "distance_today"))
+        entities.append(ProofDrivenSensor(coordinator, device_id, "distance_week"))
         for key, store, field in (
             ("sd_card_free", "external_sd", "free"),
             ("sd_card_total", "external_sd", "total"),
@@ -364,6 +369,101 @@ class ProofSessionSensor(ProofEntity, SensorEntity):
         return {
             "renewal_attempted": attempt.isoformat() if attempt else None,
             "renewal_result": self.coordinator.session_renew_result,
+        }
+
+
+class ProofTripEntity(ProofEntity, SensorEntity):
+    """Base for the sensors made from the trips."""
+
+    def __init__(
+        self, coordinator: ProofCoordinator, device_id: str, key: str
+    ) -> None:
+        super().__init__(coordinator, device_id)
+        self._key = key
+        self._attr_translation_key = key
+        self._attr_unique_id = f"{device_id}_{key}"
+
+    @property
+    def _log(self) -> TripLog:
+        return self.coordinator.trip_log
+
+    @property
+    def _last(self) -> dict[str, Any] | None:
+        trips = self._log.trips(self._device_id)
+        return trips[-1] if trips else None
+
+
+class ProofLastTripSensor(ProofTripEntity):
+    """When the last trip ended, with the trip itself as attributes."""
+
+    _attr_icon = "mdi:map-marker-path"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coordinator: ProofCoordinator, device_id: str) -> None:
+        super().__init__(coordinator, device_id, "last_trip")
+
+    @property
+    def native_value(self) -> datetime | None:
+        """Return the end of the last trip."""
+        return dt_util.utc_from_timestamp(self._last["end"]) if self._last else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the trip."""
+        if not self._last:
+            return {}
+        return {**readable(self._last), "speed_limit": self._log.limit}
+
+
+class ProofLastTripTopSpeedSensor(ProofTripEntity):
+    """The top speed of the last trip."""
+
+    _attr_icon = "mdi:speedometer"
+    _attr_device_class = SensorDeviceClass.SPEED
+    _attr_native_unit_of_measurement = UnitOfSpeed.KILOMETERS_PER_HOUR
+
+    def __init__(self, coordinator: ProofCoordinator, device_id: str) -> None:
+        super().__init__(coordinator, device_id, "last_trip_top_speed")
+
+    @property
+    def native_value(self) -> int | None:
+        """Return the top speed."""
+        return self._last["top_speed"] if self._last else None
+
+
+class ProofDrivenSensor(ProofTripEntity):
+    """How far the car was driven today or this week, with the trips."""
+
+    _attr_icon = "mdi:road-variant"
+    _attr_device_class = SensorDeviceClass.DISTANCE
+    _attr_native_unit_of_measurement = UnitOfLength.KILOMETERS
+    # The list is for cards; the recorder would store it again on each change.
+    _unrecorded_attributes = frozenset({"trip_list"})
+
+    @property
+    def _trips(self) -> list[dict[str, Any]]:
+        if self._key == "distance_today":
+            return self._log.today(self._device_id)
+        return self._log.week(self._device_id)
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the distance, once the trips were read."""
+        if not self._log.known(self._device_id):
+            return None
+        return totals(self._trips)["distance_km"]
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        """Expose the totals and the trips, newest first."""
+        if not self._log.known(self._device_id):
+            return {}
+        summary = totals(self._trips)
+        del summary["distance_km"]  # the state
+        return {
+            **summary,
+            "speed_limit": self._log.limit,
+            "trip_list": [readable(trip) for trip in reversed(self._trips)],
         }
 
 

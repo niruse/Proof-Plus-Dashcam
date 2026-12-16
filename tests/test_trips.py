@@ -1,0 +1,118 @@
+"""Trips from the cloud's track (trips.py, pure Python)."""
+from __future__ import annotations
+
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+_PATH = Path(__file__).resolve().parents[1] / "custom_components" / "proof_plus" / "trips.py"
+_SPEC = importlib.util.spec_from_file_location("proof_trips", _PATH)
+trips = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(trips)
+
+T0 = 1_750_000_000
+LIMIT = 120
+
+
+def drive(start, seconds, speed, lat=10.0):
+    """One fix a second, driving north at a steady speed."""
+    step = speed / 3.6 / 111_195
+    return [
+        {"t": start + i, "lat": lat + step * i, "lng": 20.0, "speed": speed}
+        for i in range(seconds + 1)
+    ]
+
+
+def test_track_rows_become_points():
+    good = {"gps": {"valid": True, "time": T0 * 1000, "lat": 1.0, "lng": 2.0, "speed": 5}}
+    late = {"gps": {"valid": True, "time": (T0 - 5) * 1000, "lat": 1.0, "lng": 2.0, "speed": 4}}
+    bad = [
+        {}, None, {"gps": None},
+        {"gps": {"valid": False, "time": T0 * 1000, "lat": 1.0, "lng": 2.0}},
+        {"gps": {"valid": True, "time": T0 * 1000 + 1, "lat": 0, "lng": 0}},
+        {"gps": {"valid": True, "time": T0 * 1000 + 2, "lat": None, "lng": 2.0}},
+        {"gps": {"valid": True, "time": T0 * 1000 + 3, "lat": 1.0, "lng": 2.0, "speed": 900}},
+    ]
+    points = trips.points_from_track([good, *bad, late, good])
+    assert [p["t"] for p in points] == [T0 - 5, T0]
+
+
+def test_distance_and_speed():
+    (trip,) = trips.detect_trips(drive(T0, 600, 60), LIMIT)
+    assert trip["distance_km"] == pytest.approx(10, abs=0.1)
+    assert (trip["duration_min"], trip["top_speed"], trip["average_speed"]) == (10, 60, 60)
+    assert trip["speeding"] == 0
+
+
+def test_ignition_off_splits_and_a_lost_signal_does_not():
+    first = drive(T0, 300, 60)
+    here, there = first[-1]["lat"], first[-1]["lat"] + 0.05
+    parked = drive(first[-1]["t"] + 290, 300, 60, lat=here)
+    assert len(trips.detect_trips(first + parked, LIMIT)) == 2
+    tunnel = drive(first[-1]["t"] + 290, 300, 60, lat=there)
+    assert len(trips.detect_trips(first + tunnel, LIMIT)) == 1
+    # Back after hours, elsewhere: the dashcam was off in between.
+    later = drive(first[-1]["t"] + 7200, 300, 60, lat=there)
+    assert len(trips.detect_trips(first + later, LIMIT)) == 2
+
+
+def test_moving_the_car_is_not_a_trip():
+    assert trips.detect_trips(drive(T0, 60, 10), LIMIT) == []
+    assert trips.detect_trips([], LIMIT) == []
+
+
+def test_a_gps_jump_adds_no_distance():
+    points = drive(T0, 600, 60)
+    points[300] = {**points[300], "lat": 50.0}
+    (trip,) = trips.detect_trips(points, LIMIT)
+    assert trip["distance_km"] == pytest.approx(10, abs=0.1)
+
+
+@pytest.mark.parametrize(
+    ("fast", "stretches", "seconds"),
+    [
+        ([(100, 130)], 1, 30),
+        ([(100, 105)], 0, 0),              # too short
+        ([(100, 130), (140, 160)], 1, 50),  # a short dip joins them
+        ([(100, 130), (200, 220)], 2, 50),
+        ([(100, 106), (200, 206)], 0, 0),   # two short ones do not add up
+    ],
+)
+def test_speeding(fast, stretches, seconds):
+    points = [
+        {**p, "speed": 130 if any(a <= i <= b for a, b in fast) else 100}
+        for i, p in enumerate(drive(T0, 600, 100))
+    ]
+    (trip,) = trips.detect_trips(points, LIMIT)
+    assert (trip["speeding"], trip["speeding_seconds"]) == (stretches, seconds)
+
+
+def test_a_running_trip_waits():
+    found = trips.detect_trips(drive(T0, 600, 60), LIMIT)
+    end = T0 + 600
+    assert trips.finished(found, end + 60, False) == []
+    assert trips.finished(found, end + 180, False) == found
+    assert trips.finished(found, end + 180, True) == []
+    assert trips.finished(found, end + 3600, True) == found
+
+
+def test_merge():
+    whole = trips.detect_trips(drive(T0, 600, 60), LIMIT)
+    part = trips.detect_trips(drive(T0, 600, 60)[:400], LIMIT)
+    other = trips.detect_trips(drive(T0 + 5000, 600, 60), LIMIT)
+    assert trips.merge(part, whole, 0) == whole        # the end came late
+    assert trips.merge(whole, part, 0) == whole        # read only in part
+    assert trips.merge(whole, other, 0) == whole + other
+    assert trips.merge(whole, [], 0) == whole          # an empty answer erases nothing
+    assert trips.merge(whole, other, T0 + 3000) == other
+    judged = [{**whole[0], "speeding": 1}]
+    assert trips.merge(whole, judged, 0) == judged
+
+
+def test_totals():
+    found = trips.detect_trips(drive(T0, 600, 60) + drive(T0 + 5000, 600, 90), LIMIT)
+    total = trips.totals(found)
+    assert (total["trips"], total["duration_min"], total["top_speed"]) == (2, 20, 90)
+    assert total["distance_km"] == pytest.approx(25, abs=0.2)
+    assert trips.totals([])["distance_km"] == 0
