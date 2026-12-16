@@ -1,12 +1,16 @@
 """The Proof Plus integration."""
 from __future__ import annotations
 
+import hashlib
 import logging
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import voluptuous as vol
 
+from homeassistant.components.frontend import add_extra_js_url
+from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
     ATTR_DEVICE_ID,
@@ -34,6 +38,7 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.event import async_call_later, async_track_time_interval
+from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
 from .api import ProofApiClient, ProofAuthError, ProofConnectionError, ProofError
@@ -73,6 +78,11 @@ ATTR_MINUTES = "minutes"
 ATTR_START = "start"
 
 _LOGGER = logging.getLogger(__name__)
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+CARD_FILE = Path(__file__).parent / "www" / "car-trips-card.js"
+CARD_URL = f"/{DOMAIN}/{CARD_FILE.name}"
 
 _DEVICE_IDS = vol.All(cv.ensure_list, [cv.string])
 RTSP_TRIGGER_SCHEMA = vol.Schema(
@@ -198,6 +208,20 @@ def _async_register_services(hass: HomeAssistant) -> None:
     hass.services.async_register(
         DOMAIN, SERVICE_RTSP_STOP, _stop, schema=RTSP_STOP_SCHEMA
     )
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Serve the trips card and load it on every dashboard, with nothing to add."""
+    try:
+        content = await hass.async_add_executor_job(CARD_FILE.read_bytes)
+        await hass.http.async_register_static_paths(
+            [StaticPathConfig(CARD_URL, str(CARD_FILE), True)]
+        )
+        # Browsers may keep the file; a changed file gets a new address.
+        add_extra_js_url(hass, f"{CARD_URL}?v={hashlib.sha256(content).hexdigest()[:10]}")
+    except Exception:  # noqa: BLE001 - the dashcam matters more than its card
+        _LOGGER.exception("The trips card could not be loaded")
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
