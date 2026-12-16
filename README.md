@@ -360,6 +360,9 @@ type: custom:car-trips-card
 entity: sensor.YOUR_DEVICE_driven_this_week
 ```
 
+The same card comes with the [DDPAI Dashcam](https://github.com/niruse/DDPAI-Dashcam) integration.
+With both installed one copy shows both cars, so keep both up to date.
+
 | Option | Description |
 |---|---|
 | `entity` | **Required.** The dashcam's *Driven this week* sensor |

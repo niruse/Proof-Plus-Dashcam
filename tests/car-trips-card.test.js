@@ -1,6 +1,10 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const L = require("../custom_components/proof_plus/www/car-trips-card.js");
+const fs = require("node:fs");
+const path = require("node:path");
+const CARD = "../custom_components/proof_plus/www/car-trips-card.js";
+const TWIN = "../../ddpai-repo/custom_components/ddpai/www/car-trips-card.js";
+const L = require(CARD);
 const trip = (start, km, extra = {}) => ({ start, end: start, distance_km: km, duration_min: 10, top_speed: 80, speeding: 0, known_limit_km: km / 2, ...extra });
 
 test("the week runs Sunday to Saturday and counts each day once", () => {
@@ -44,4 +48,29 @@ test("the dashcam's own entities are found, and a chosen one stays", () => {
   assert.deepEqual(L.complete({ entity: "sensor.a_week", speed: "sensor.mine" }, all),
     { entity: "sensor.a_week", last_trip: "sensor.renamed", ignition: "binary_sensor.a_ign", speed: "sensor.mine" });
   assert.deepEqual(L.complete({ entity: "sensor.gone" }, {}), { entity: "sensor.gone" });
+});
+test("a speed known only part of the way is never called clean", () => {
+  const t = L.T.en;
+  const sparse = (top, measured, known, extra = {}) => L.sum([trip("a", 5, { top_speed: top, top_speed_measured: measured, speed_known_min: known, ...extra })]);
+  assert.equal(L.flagOf(sparse(80, true, 2), 110, t), null);
+  assert.deepEqual(L.flagOf(sparse(80, true, 9), 110, t), { bad: false, text: t.clean });
+  assert.deepEqual(L.flagOf(sparse(150, true, 1), 110, t), { bad: true, text: t.above(110) });
+  assert.equal(L.flagOf(sparse(150, false, 1), 110, t), null);
+  assert.deepEqual(L.flagOf(sparse(150, true, 1, { speeding: 2 }), 110, t), { bad: true, text: t.speeding(2) });
+});
+test("a dashcam that always knows its speed reads as before", () => {
+  const s = L.sum([trip("a", 5, { top_speed: 115 })]);
+  assert.deepEqual([s.partly, s.estimated, s.part], [false, false, 1]);
+  assert.deepEqual(L.flagOf(s, 110, L.T.en), { bad: false, text: L.T.en.clean });
+  assert.equal(L.flagOf(L.sum([]), 110, L.T.en), null);
+});
+test("a worked-out top speed is marked", () => {
+  const s = L.sum([trip("a", 5, { top_speed: 60, top_speed_measured: true }), trip("b", 5, { top_speed: 90, top_speed_measured: false })]);
+  assert.equal(L.topText(s.top, s.estimated, L.T.en), "≈90 km/h");
+  assert.equal(L.topText(60, false, L.T.en), "60 km/h");
+  assert.equal(L.topText(0, false, L.T.en), "–");
+});
+test("both integrations ship the same card", { skip: !fs.existsSync(path.join(__dirname, TWIN)) && "the other repository is not next to this one" }, () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, f), "utf8").replace(/\r\n/g, "\n");
+  assert.equal(read(CARD), read(TWIN));
 });

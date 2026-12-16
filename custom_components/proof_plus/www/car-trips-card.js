@@ -1,12 +1,13 @@
 /*
- * car-trips-card - the trips of a car with a Proof Plus dashcam, on one Home Assistant card.
+ * car-trips-card - the trips of a car with a dashcam, on one Home Assistant card.
  *
  * Totals for today / this week, kilometres per day, every trip with its top speed and
- * speeding against the road's own limit, and the chosen trip on a map. One file, no
- * dependencies; the map is Home Assistant's own <ha-map>.
+ * speeding, and the chosen trip on a map. One file, no dependencies; the map is Home
+ * Assistant's own <ha-map>.
  *
- * The Proof Plus integration serves this file and loads it on every dashboard by itself;
- * there is no resource to add.
+ * Two integrations bring the same file and load it on every dashboard by themselves (there
+ * is no resource to add): Proof Plus (proof_plus) and DDPAI Dashcam (ddpai). With both
+ * installed the first one loaded draws both cars, so the two copies must stay identical.
  *
  *   type: custom:car-trips-card
  *   entity: sensor.<dashcam>_driven_this_week     # the only one that must be there
@@ -15,14 +16,21 @@
  *   ignition: binary_sensor.<car>_ignition        # these three are found by themselves on
  *   speed: sensor.<car>_speed                     # the same dashcam; set them to use others
  *   last_trip: sensor.<dashcam>_last_trip
+ *   state: sensor.<dashcam>_state                 # "driving" counts as driving now too
  *
- * The route comes from the action proof_plus.get_trip_route. When it is missing the map
+ * The route comes from the action <integration>.get_trip_route. When it is missing the map
  * shows where the trip began and ended, and says so.
+ *
+ * A trip may carry top_speed_measured and speed_known_min (minutes the speed was known).
+ * Then a worked-out top speed is shown with "≈", and "no speeding" is said only when the
+ * speed was known for most of the drive.
  */
 (() => {
-  const VERSION = "1.0.0";
+  const VERSION = "1.1.0";
   const TAG = "car-trips-card";
   const ROWS = 5;
+  // Below this part of the drive with a known speed, "no speeding" would be a guess.
+  const KNOWN_ENOUGH = 0.8;
 
   const T = {
     he: {
@@ -34,7 +42,7 @@
       more: (n) => (n === 1 ? "עוד נסיעה אחת" : `עוד ${n} נסיעות`), less: "פחות", start: "התחלה", end: "סיום", overLeg: "מעל המותר", route: "מסלול",
       loading: "טוען מסלול…", ends: "מוצגות רק נקודות ההתחלה והסיום", failed: "המסלול לא נטען. אפשר ללחוץ שוב על הנסיעה",
       fromHome: "מהבית", toHome: "לבית", perDay: 'ק"מ ליום', days: ["א'", "ב'", "ג'", "ד'", "ה'", "ו'", "ש'"],
-      known: (p, l) => `המגבלה רשומה במפה ל-${p}% מהדרך. בשאר הכבישים הסף הוא ${l} קמ"ש.`, yesterday: "אתמול",
+      known: (p, l) => `המגבלה רשומה במפה ל-${p}% מהדרך. בשאר הכבישים הסף הוא ${l} קמ"ש.`, yesterday: "אתמול", overSet: (v, l) => `${v}, מעל ${l}`, above: (l) => `עבר את ${l} קמ"ש`, measured: (p, l) => `המהירות נקראה מהמצלמה ב-${p}% מזמן הנהיגה. הסימן ≈ הוא חישוב לפי המרחק והזמן. חריגה נספרת מעל ${l} קמ"ש.`,
     },
     en: {
       dir: "ltr", locale: "en-GB", title: "Trips", today: "Today", week: "This week", km: "km", kmh: "km/h",
@@ -45,7 +53,7 @@
       more: (n) => (n === 1 ? "1 more trip" : `${n} more trips`), less: "Fewer", start: "Start", end: "End", overLeg: "Over the limit", route: "Route",
       loading: "Loading the route…", ends: "Only the start and the end are shown", failed: "The route did not load. Tap the trip again",
       fromHome: "from home", toHome: "to home", perDay: "km per day", days: ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"],
-      known: (p, l) => `The map has the limit for ${p}% of the way. Elsewhere ${l} km/h counts.`, yesterday: "Yesterday",
+      known: (p, l) => `The map has the limit for ${p}% of the way. Elsewhere ${l} km/h counts.`, yesterday: "Yesterday", overSet: (v, l) => `${v}, above ${l}`, above: (l) => `Went above ${l} km/h`, measured: (p, l) => `The speed was read from the camera for ${p}% of the driving time. ≈ is worked out from distance and time. Speeding counts above ${l} km/h.`,
     },
     ru: {
       dir: "ltr", locale: "ru-RU", title: "Поездки", today: "Сегодня", week: "Неделя", km: "км", kmh: "км/ч",
@@ -56,7 +64,7 @@
       more: (n) => `Ещё поездок: ${n}`, less: "Меньше", start: "Начало", end: "Конец", overLeg: "Выше лимита", route: "Маршрут",
       loading: "Маршрут загружается…", ends: "Показаны только начало и конец", failed: "Маршрут не загрузился. Нажмите на поездку ещё раз",
       fromHome: "из дома", toHome: "домой", perDay: "км за день", days: ["Вс", "Пн", "Вт", "Ср", "Чт", "Пт", "Сб"],
-      known: (p, l) => `Ограничение известно для ${p}% пути. На остальных дорогах порог ${l} км/ч.`, yesterday: "Вчера",
+      known: (p, l) => `Ограничение известно для ${p}% пути. На остальных дорогах порог ${l} км/ч.`, yesterday: "Вчера", overSet: (v, l) => `${v}, выше ${l}`, above: (l) => `Была скорость выше ${l} км/ч`, measured: (p, l) => `Скорость считана с камеры для ${p}% времени в пути. Знак ≈ означает расчёт по расстоянию и времени. Превышение считается выше ${l} км/ч.`,
     },
   };
 
@@ -94,16 +102,36 @@
     top: trips.reduce((n, t) => Math.max(n, t.top_speed || 0), 0),
     speeding: trips.reduce((n, t) => n + (t.speeding || 0), 0),
     known: trips.reduce((n, t) => n + (t.known_limit_km || 0), 0),
+    ...speedKnown(trips),
   });
+  /** How sure the speeds are. Trips without speed_known_min had their speed all the way. */
+  const speedKnown = (trips) => {
+    const top = trips.reduce((a, t) => (!a || (t.top_speed || 0) > (a.top_speed || 0) ? t : a), null);
+    const min = trips.reduce((n, t) => n + (t.duration_min || 0), 0);
+    const known = trips.reduce((n, t) => n + (t.speed_known_min ?? t.duration_min ?? 0), 0);
+    return {
+      partly: trips.some((t) => t.speed_known_min !== undefined),
+      estimated: top?.top_speed_measured === false,
+      part: min ? Math.min(1, known / min) : 0,
+    };
+  };
+  const topText = (top, estimated, t) => (top ? `${estimated ? "≈" : ""}${top} ${t.kmh}` : "–");
   const duration = (min, t) =>
     min < 60 ? `${min} ${t.min}` : `${Math.floor(min / 60)}:${String(min % 60).padStart(2, "0")} ${t.hour}`;
+  /** What to say about speeding, or null when too little of the speed is known to say it. */
+  const flagOf = (s, limit, t) => {
+    if (!s.trips) return null;
+    if (s.speeding) return { bad: true, text: t.speeding(s.speeding) };
+    if (s.partly && !s.estimated && limit && s.top > limit) return { bad: true, text: t.above(limit) };
+    return s.part >= KNOWN_ENOUGH ? { bad: false, text: t.clean } : null;
+  };
   /** The config with the dashcam's own last trip, ignition and speed where none were given. */
   const complete = (config, entities) => {
     const own = entities?.[config.entity];
     const found = {};
     for (const e of Object.values(entities || {})) {
       if (own?.device_id && e.device_id === own.device_id && e.platform === own.platform &&
-        ["last_trip", "ignition", "speed"].includes(e.translation_key)) found[e.translation_key] = e.entity_id;
+        ["last_trip", "ignition", "speed", "state"].includes(e.translation_key)) found[e.translation_key] = e.entity_id;
     }
     return { ...found, ...config };
   };
@@ -204,7 +232,7 @@
         this._full = complete(this._config, hass.entities);
       }
       const c = this._full;
-      const ids = [c.entity, c.last_trip, c.ignition, c.speed].filter(Boolean);
+      const ids = [c.entity, c.last_trip, c.ignition, c.speed, c.state].filter(Boolean);
       const key = ids.map((i) => `${hass.states[i]?.state}|${hass.states[i]?.last_updated}`).join() +
         hass.language + todayIn(hass.config?.time_zone);
       if (!first && key === this._key) return;
@@ -219,14 +247,14 @@
     }
 
     static getConfigForm() {
-      const pick = (domain, integration) => ({ entity: { filter: { domain, ...(integration ? { integration } : {}) } } });
+      const pick = (domain, ...from) => ({ entity: { filter: from.length ? from.map((integration) => ({ domain, integration })) : { domain } } });
       const names = {
-        entity: "Driven this week (Proof Plus)", title: "Title", lang: "Language",
+        entity: "Driven this week (the dashcam's sensor)", title: "Title", lang: "Language",
         ignition: "Ignition (empty: the dashcam's own)", speed: "Speed (empty: the dashcam's own)",
       };
       return {
         schema: [
-          { name: "entity", required: true, selector: pick("sensor", "proof_plus") },
+          { name: "entity", required: true, selector: pick("sensor", "proof_plus", "ddpai") },
           { name: "title", selector: { text: {} } },
           { name: "lang", selector: { select: { mode: "dropdown", options: [{ value: "he", label: "עברית" }, { value: "en", label: "English" }, { value: "ru", label: "Русский" }] } } },
           { name: "ignition", selector: pick("binary_sensor") },
@@ -283,8 +311,10 @@
       const name = (d) => d === today ? t.today : d === addDays(today, -1) ? t.yesterday
         : new Date(`${d}T12:00:00Z`).toLocaleDateString(t.locale, { weekday: "long", day: "numeric", month: "numeric", timeZone: "UTC" });
 
-      const driving = h.states[c.ignition]?.state === "on";
+      const driving = h.states[c.ignition]?.state === "on" || h.states[c.state]?.state === "driving";
       const speed = good(h.states[c.speed]) ? Math.round(parseFloat(h.states[c.speed].state)) : null;
+      const limit = h.states[c.entity]?.attributes?.speed_limit;
+      const flag = flagOf(s, limit, t);
       const seg = (v, label) => `<button data-do="view" data-v="${v}" aria-pressed="${this._view === v || (v === "today" && day === today)}">${esc(label)}</button>`;
       this._$(".hero").className = `hero${driving ? " live" : ""}`;
       this._$(".hero").innerHTML = `
@@ -295,8 +325,8 @@
         <div class="stats">
           <div class="stat"><small>${esc(t.trips)}</small><b>${s.trips}</b></div>
           <div class="stat"><small>${esc(t.time)}</small><b>${bdi(duration(s.min, t))}</b></div>
-          <div class="stat"><small>${esc(t.top)}</small><b>${s.top ? bdi(`${s.top} ${t.kmh}`) : "–"}</b></div></div>
-        ${s.trips ? `<div class="flag ${s.speeding ? "bad" : ""}"><ha-icon icon="mdi:${s.speeding ? "speedometer" : "check-circle"}"></ha-icon>${esc(s.speeding ? t.speeding(s.speeding) : t.clean)}</div>` : ""}`;
+          <div class="stat"><small>${esc(t.top)}</small><b>${bdi(topText(s.top, s.estimated, t))}</b></div></div>
+        ${flag ? `<div class="flag ${flag.bad ? "bad" : ""}"><ha-icon icon="mdi:${flag.bad ? "speedometer" : "check-circle"}"></ha-icon>${esc(flag.text)}</div>` : ""}`;
 
       const max = Math.max(...days.map((d) => d.km), 1);
       this._$(".chart").innerHTML = `<div class="cap">${esc(t.perDay)}</div><div class="days">${days.map((d) => {
@@ -316,13 +346,12 @@
       const picked = shown.find((x) => x.start === this._pick) || shown[0];
       const rows = this._all ? shown : shown.slice(0, ROWS);
       if (picked && !rows.includes(picked)) rows.push(picked);
-      const limit = h.states[c.entity]?.attributes?.speed_limit;
       const pct = s.km ? Math.min(100, Math.round((s.known / s.km) * 100)) : 0;
       this._$(".list").innerHTML = !shown.length
         ? `<div class="empty">${esc(good(h.states[c.entity]) ? t.none : t.noData)}</div>`
         : `${heading}<div class="trips">${rows.map((x) => this._row(x, x === picked, name, t)).join("")}</div>
           ${shown.length > ROWS ? `<button class="more" data-do="more" data-v="" aria-expanded="${!!this._all}">${esc(this._all ? t.less : t.more(shown.length - ROWS))}</button>` : ""}
-          ${s.km && limit ? `<div class="note">${esc(t.known(pct, limit))}</div>` : ""}`;
+          ${s.km && limit ? `<div class="note">${esc(s.partly ? t.measured(s.part && Math.max(1, Math.round(s.part * 100)), limit) : t.known(pct, limit))}</div>` : ""}`;
 
       this._$(".mapwrap").hidden = !picked;
       if (picked) this._drawMap(picked);
@@ -331,16 +360,17 @@
     _row(x, on, name, t) {
       const home = this._hass.states["zone.home"]?.attributes;
       const near = (lat, lng) => home && lat != null && meters(lat, lng, home.latitude, home.longitude) < Math.max(home.radius || 100, 150);
+      const set = this._hass.states[this._config.entity]?.attributes?.speed_limit;
       const a = near(x.start_lat, x.start_lng), b = near(x.end_lat, x.end_lng);
       const place = a && !b ? ` · ${t.fromHome}` : b && !a ? ` · ${t.toHome}` : "";
       const bad = (x.speeding_list || []).map((o) => {
         const v = `${o.speed} ${t.kmh}`;
-        return `<span class="bad"><ha-icon icon="mdi:alert-circle"></ha-icon><span>${esc(o.limit ? t.over(v, o.limit) : t.overNo(v))}${o.road ? ` · ${bdi(/^\d+$/.test(o.road) ? t.road(o.road) : o.road)}` : ""} · ${bdi(`${o.seconds} ${t.sec}`)} · ${bdi(clock(o.start))}</span></span>`;
+        return `<span class="bad"><ha-icon icon="mdi:alert-circle"></ha-icon><span>${esc(o.limit ? t.over(v, o.limit) : x.speed_known_min !== undefined && set ? t.overSet(v, set) : t.overNo(v))}${o.road ? ` · ${bdi(/^\d+$/.test(o.road) ? t.road(o.road) : o.road)}` : ""} · ${bdi(`${o.seconds} ${t.sec}`)} · ${bdi(clock(o.start))}</span></span>`;
       }).join("");
       return `<button class="trip" data-do="trip" data-v="${esc(x.start)}" aria-pressed="${on}">
         <span class="when">${esc(name(dayOf(x.start)))} ${bdi(`${clock(x.start)}–${clock(x.end)}`)}</span><span class="kms">${bdi(`${x.distance_km} ${t.km}`)}</span>
         <span class="sub">${bdi(duration(x.duration_min, t))} · ${esc(t.avg)} ${bdi(`${x.average_speed} ${t.kmh}`)}${esc(place)}</span>
-        <span class="max">${esc(t.top)} ${bdi(x.top_speed)}</span>${bad}</button>`;
+        <span class="max">${esc(t.top)} ${bdi(topText(x.top_speed, x.top_speed_measured === false, t))}</span>${bad}</button>`;
     }
 
     async _loadMap() {
@@ -366,11 +396,11 @@
       const known = this._routes.get(key);
       if (known) return known;
       const h = this._hass;
-      const device = h.entities?.[this._config.entity]?.device_id;
-      if (!h.services?.proof_plus?.get_trip_route || !device) return "ends";
+      const { device_id: device, platform } = h.entities?.[this._config.entity] || {};
+      if (!h.services?.[platform]?.get_trip_route || !device) return "ends";
       this._routes.set(key, "loading");
       h.callWS({
-        type: "call_service", domain: "proof_plus", service: "get_trip_route",
+        type: "call_service", domain: platform, service: "get_trip_route",
         service_data: { device_id: device, start: key }, return_response: true,
       }).then((r) => {
         const points = r?.response?.points || [];
@@ -413,13 +443,13 @@
     }
   }
 
-  const lib = { VERSION, T, langOf, dayOf, clock, addDays, weekday, todayIn, meters, sum, duration, weekDays, routeParts, complete, esc };
+  const lib = { VERSION, T, langOf, dayOf, clock, addDays, weekday, todayIn, meters, sum, duration, weekDays, routeParts, complete, flagOf, topText, esc };
   if (typeof module !== "undefined" && module.exports) { module.exports = lib; return; }
   CarTripsCard.lib = lib;
   if (!customElements.get(TAG)) customElements.define(TAG, CarTripsCard);
   window.customCards = window.customCards || [];
   if (!window.customCards.some((c) => c.type === TAG)) {
-    window.customCards.push({ type: TAG, name: "Car Trips (Proof Plus)", description: "Trips, speed and routes from a Proof Plus dashcam.", preview: true,
+    window.customCards.push({ type: TAG, name: "Car Trips", description: "Trips, speed and routes from a Proof Plus or DDPAI dashcam.", preview: true,
       documentationURL: "https://github.com/niruse/Proof-Plus-Dashcam#the-trips-card" });
   }
 })();
