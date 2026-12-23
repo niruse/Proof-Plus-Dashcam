@@ -10,3 +10,11 @@ test_live*.py
 # The road file and the map it is made from
 *.db
 *.osm.pbf
+
+# Ruflo local secrets and runtime data
+.env
+.env.local
+.env.*.local
+.claude-flow/data/
+.claude-flow/logs/
+.claude-flow/sessions/
