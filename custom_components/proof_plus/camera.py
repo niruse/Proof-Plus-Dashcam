@@ -95,6 +95,8 @@ class DeviceLiveSession:
         # Entities currently watching. The session is shared, so it must only
         # be torn down once the last of them has stopped.
         self._watchers: set[str] = set()
+        # Attempts to open the session that are still running, per claim.
+        self._opening: dict[str, int] = {}
         self._close_handle: Any = None
         # Why the last attempt to open the session failed, for the RTSP
         # status and the log; None after a success.
@@ -216,6 +218,36 @@ class DeviceLiveSession:
                 self._current_camera = cam_index
             return self._client
 
+    async def async_acquire_for(
+        self, key: str, cam_index: int | None, keep_claim: bool = False
+    ) -> ProofWebRTCClient | None:
+        """Claim the session for ``key`` and open it; no claim is left on a failure.
+
+        A claim that outlives a failed start is never given back (nothing is
+        watching, so nothing releases it), and the session the next user opens
+        would then stay open, streaming over the dashcam's mobile data.
+        ``keep_claim`` is for a caller that holds the claim for another reason
+        (a browser still connected) and releases it itself.
+        """
+        self.add_watcher(key)
+        self._opening[key] = self._opening.get(key, 0) + 1
+        try:
+            client = await self.async_acquire(cam_index)
+        finally:
+            left = self._opening[key] - 1
+            if left:
+                self._opening[key] = left
+            else:
+                del self._opening[key]
+        if client is not None:
+            # A failed attempt for the same claim may have given it back
+            # while this one was still waiting.
+            self.add_watcher(key)
+            return client
+        if not keep_claim and key not in self._opening:
+            await self.async_release(key)
+        return None
+
     async def _async_keep_still(self) -> None:
         """Make the newest live frame the camera card's picture.
 
@@ -328,8 +360,10 @@ class ProofCamera(ProofEntity, Camera):
 
     async def _async_ensure_client(self) -> ProofWebRTCClient | None:
         """Get the shared device session, streaming this entity's camera."""
-        self._session.add_watcher(self._watch_key)
-        return await self._session.async_acquire(self._cam_index)
+        # With no browser connected, a failed start gives the claim back.
+        return await self._session.async_acquire_for(
+            self._watch_key, self._cam_index, keep_claim=bool(self._sessions)
+        )
 
     def _reset_idle_timer(self) -> None:
         if self._idle_handle is not None:
@@ -438,6 +472,10 @@ class ProofCamera(ProofEntity, Camera):
 
         client = await self._async_ensure_client()
         if client is None or not client.has_media:
+            if client is not None and self._idle_handle is None:
+                # A session without media is of no use to a viewer: give the
+                # claim back (a running idle timer does that by itself).
+                await self._async_teardown()
             send_message(WebRTCError("proof_plus", "Could not reach the dashcam"))
             return
 
