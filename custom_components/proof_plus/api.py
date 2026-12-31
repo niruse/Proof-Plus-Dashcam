@@ -86,6 +86,26 @@ class ProofInvalidPhone(ProofError):
     """The Proof cloud does not accept this phone number."""
 
 
+async def _async_read_json(resp: aiohttp.ClientResponse) -> dict[str, Any]:
+    """Return the reply's JSON object.
+
+    Now and then the cloud answers with an empty body (which aiohttp decodes
+    to None) or a gateway's error page. That passes by itself, so it counts as
+    a connection problem to retry, not as a reply.
+    """
+    try:
+        payload = await resp.json(content_type=None)
+    except ValueError as err:
+        raise ProofConnectionError(
+            f"Proof cloud sent an unreadable reply (HTTP {resp.status})"
+        ) from err
+    if not isinstance(payload, dict):
+        raise ProofConnectionError(
+            f"Proof cloud sent an empty reply (HTTP {resp.status})"
+        )
+    return payload
+
+
 class ProofApiClient:
     """Minimal async client for the Proof v5 cloud API."""
 
@@ -141,7 +161,7 @@ class ProofApiClient:
                 headers=_signed_headers(),
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
-                return await resp.json(content_type=None)
+                return await _async_read_json(resp)
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise ProofConnectionError(f"Error connecting to Proof cloud: {err}") from err
 
@@ -169,7 +189,7 @@ class ProofApiClient:
                 },
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
-                payload = await resp.json(content_type=None)
+                payload = await _async_read_json(resp)
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise ProofConnectionError(f"Error connecting to Proof cloud: {err}") from err
 
@@ -277,7 +297,7 @@ class ProofApiClient:
                 headers=_signed_headers(),
                 timeout=REQUEST_TIMEOUT,
             ) as resp:
-                payload = {} if resp.status == 401 else await resp.json(content_type=None)
+                payload = {} if resp.status == 401 else await _async_read_json(resp)
                 status = resp.status
         except (aiohttp.ClientError, asyncio.TimeoutError) as err:
             raise ProofConnectionError(f"Error connecting to Proof cloud: {err}") from err
@@ -307,12 +327,12 @@ class ProofApiClient:
     async def async_get_devices(self) -> list[dict[str, Any]]:
         """Return the raw device list."""
         payload = await self._async_request("GET", "/api/app/v5/user/devices")
-        return payload.get("data", {}).get("devs", [])
+        return (payload.get("data") or {}).get("devs") or []
 
     async def async_get_profile(self) -> dict[str, Any]:
         """Return the account profile."""
         payload = await self._async_request("GET", "/api/app/v5/user/profile")
-        return payload.get("data", {})
+        return payload.get("data") or {}
 
     async def async_get_access_token(self) -> str:
         """Return a currently-valid access token (refreshing if needed)."""
@@ -330,7 +350,7 @@ class ProofApiClient:
             "/api/app/v5/user/sysconfig",
             params={"appName": APP_NAME, "uid": self.uid or ""},
         )
-        ice = payload.get("data", {}).get("iceinfo", {}).get("iceServers", [])
+        ice = ((payload.get("data") or {}).get("iceinfo") or {}).get("iceServers") or []
         servers: list[dict[str, Any]] = []
         for server in ice:
             if not server.get("urls"):
@@ -361,7 +381,7 @@ class ProofApiClient:
                 "streamType": "",
             },
         )
-        return payload.get("data", {})
+        return payload.get("data") or {}
 
     async def async_set_alerts(self, alerts: dict[str, bool]) -> bool:
         """Write the account's alert (message reception) toggles."""
@@ -402,7 +422,7 @@ class ProofApiClient:
                 "size": size,
             },
         )
-        return payload.get("items", [])
+        return payload.get("items") or []
 
     def file_url(self, fid: str) -> str:
         """Resolve a cloud file id to a downloadable URL."""
@@ -431,4 +451,4 @@ class ProofApiClient:
             # and then needs an SMS code. The regular poll looks after it.
             _retry=False,
         )
-        return payload.get("data", [])
+        return payload.get("data") or []
