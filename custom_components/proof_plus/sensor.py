@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from homeassistant.components.sensor import (
+    RestoreSensor,
     SensorDeviceClass,
     SensorEntity,
     SensorEntityDescription,
@@ -29,6 +30,7 @@ from homeassistant.util import dt as dt_util
 from .const import DOMAIN
 from .coordinator import ProofCoordinator, gps_fix_fresh, last_report
 from .entity import ProofEntity
+from .odometer import steady
 from .triplog import TripLog, readable, totals
 
 
@@ -171,7 +173,9 @@ async def async_setup_entry(
     """Set up sensors for every device on the account."""
     coordinator: ProofCoordinator = hass.data[DOMAIN][entry.entry_id]
     entities: list[SensorEntity] = [
-        ProofSensor(coordinator, device_id, description)
+        (ProofOdometerSensor if description.key == "total_distance" else ProofSensor)(
+            coordinator, device_id, description
+        )
         for device_id in coordinator.data
         for description in SENSORS
     ]
@@ -488,3 +492,24 @@ class ProofSensor(ProofEntity, SensorEntity):
         if (dev := self.device) is None:
             return None
         return self.entity_description.value_fn(dev)
+
+
+class ProofOdometerSensor(ProofSensor, RestoreSensor):
+    """The total distance, which never steps back a little (see odometer.py)."""
+
+    _shown: float | None = None
+
+    async def async_added_to_hass(self) -> None:
+        """Start from the total shown before the restart."""
+        await super().async_added_to_hass()
+        last = await self.async_get_last_sensor_data()
+        if last is not None and isinstance(last.native_value, (int, float)):
+            self._shown = float(last.native_value)
+
+    @property
+    def native_value(self) -> float | None:
+        """Return the total, held when the cloud reports a slightly lower one."""
+        value = steady(self._shown, super().native_value)
+        if value is not None:
+            self._shown = value
+        return value
