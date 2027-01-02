@@ -18,6 +18,7 @@ from .const import (
     DOMAIN,
 )
 from .coordinator import ProofCoordinator
+from .diagnostics_scrub import scrub
 
 TO_REDACT = {
     CONF_USERNAME,
@@ -49,7 +50,7 @@ async def async_get_config_entry_diagnostics(
     """Return redacted diagnostics for a config entry."""
     coordinator: ProofCoordinator = hass.data[DOMAIN][entry.entry_id]
     rtsp = coordinator.rtsp
-    return {
+    result = {
         "entry": async_redact_data(dict(entry.data), TO_REDACT),
         "options": async_redact_data(dict(entry.options), TO_REDACT),
         "devices": async_redact_data(coordinator.data, TO_REDACT),
@@ -68,3 +69,6 @@ async def async_get_config_entry_diagnostics(
         "debug_logs": debug.enabled(),
         "debug_log": debug.lines(),
     }
+    # The device id and Home Assistant's address are in the RTSP addresses and
+    # in the log lines: the download names neither.
+    return scrub(result, coordinator.data, rtsp.host if rtsp is not None else None)
