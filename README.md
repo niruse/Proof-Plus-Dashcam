@@ -44,7 +44,8 @@ Per dashcam on your account:
 
 Redacted diagnostics are available from the integration page for troubleshooting. With **Debug
 logs** on (see [Troubleshooting](#troubleshooting)) they also carry the integration's newest log
-lines.
+lines. The download names neither the dashcam nor the house: each device id reads `device_1`,
+`device_2`, … and Home Assistant's address reads `<home-assistant-ip>`.
 
 ### Optional video features (off by default)
 
