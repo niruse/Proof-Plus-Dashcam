@@ -29,7 +29,7 @@ Per dashcam on your account:
 | `binary_sensor` Online | Device connected to the cloud |
 | `binary_sensor` Ignition | ACC / ignition state |
 | `sensor` Speed | Current GPS speed (km/h) |
-| `sensor` Total distance | Cumulative odometer reported by the device (km) |
+| `sensor` Total distance | Cumulative odometer reported by the device (km). A report a little lower than the last one is not shown, so the total never steps back |
 | `sensor` Last trip | When the last trip ended; the trip itself is in the attributes (see [Trips](#trips)) |
 | `sensor` Last trip top speed | Top speed of that trip (km/h) |
 | `sensor` Driven today / Driven this week | Distance, with the number of trips, time, top speed, speeding and the list of trips as attributes |
